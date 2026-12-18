@@ -1,0 +1,396 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Primitive Helpers
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'bisoiroy713@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'defaultRate', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'defaultRate', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 254
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 120
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.defaultRate is number
+        && data.defaultRate >= 0
+        && data.defaultRate <= 1000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminAccount(data, adminUid) {
+      return data.keys().hasAll(['uid', 'addedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'addedBy', 'createdAt'])
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == adminUid
+        && (!('email' in data) || (data.email is string && data.email.size() >= 3 && data.email.size() <= 254))
+        && data.addedBy is string
+        && isValidId(data.addedBy)
+        && data.addedBy == request.auth.uid
+        && data.createdAt is timestamp;
+    }
+
+    function isValidTallySheet(data, sheetId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'sheetDate', 'ratePerThousand',
+          'entryCount', 'totalBricks', 'totalAmount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'sheetDate', 'ratePerThousand',
+          'entryCount', 'totalBricks', 'totalAmount', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string
+        && isValidId(data.id)
+        && data.id == sheetId
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.sheetDate is string
+        && data.sheetDate.size() == 10
+        && data.sheetDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.ratePerThousand is number
+        && data.ratePerThousand >= 0
+        && data.ratePerThousand <= 1000000
+        && data.entryCount is number
+        && data.entryCount >= 0
+        && data.entryCount <= 100000
+        && data.totalBricks is number
+        && data.totalBricks >= 0
+        && data.totalBricks <= 1000000000
+        && data.totalAmount is number
+        && data.totalAmount >= 0
+        && data.totalAmount <= 10000000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkerProfile(data, workerId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'workerKey', 'name', 'phone', 'address',
+          'roleNote', 'lastSheetDate', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'workerKey', 'name', 'phone', 'address',
+          'roleNote', 'lastSheetDate', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string
+        && isValidId(data.id)
+        && data.id == workerId
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.workerKey is string
+        && data.workerKey.size() >= 1
+        && data.workerKey.size() <= 120
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 120
+        && data.phone is string
+        && data.phone.size() <= 40
+        && data.address is string
+        && data.address.size() <= 240
+        && data.roleNote is string
+        && data.roleNote.size() <= 240
+        && data.lastSheetDate is string
+        && data.lastSheetDate.size() == 10
+        && data.lastSheetDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLedgerEntry(data, entryId) {
+      return data.keys().hasAll([
+          'id', 'sheetId', 'ownerId', 'workerKey', 'name', 'sheetDate',
+          'ratePerThousand', 'qty1', 'qty2', 'orderIndex', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'sheetId', 'ownerId', 'workerKey', 'name', 'sheetDate',
+          'ratePerThousand', 'qty1', 'qty2', 'orderIndex', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string
+        && isValidId(data.id)
+        && data.id == entryId
+        && data.sheetId is string
+        && isValidId(data.sheetId)
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.workerKey is string
+        && data.workerKey.size() >= 1
+        && data.workerKey.size() <= 120
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 120
+        && data.sheetDate is string
+        && data.sheetDate.size() == 10
+        && data.sheetDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.ratePerThousand is number
+        && data.ratePerThousand >= 0
+        && data.ratePerThousand <= 1000000
+        && data.qty1 is number
+        && data.qty1 > 0
+        && data.qty1 <= 1000000
+        && data.qty2 is number
+        && data.qty2 > 0
+        && data.qty2 <= 1000000
+        && data.orderIndex is number
+        && data.orderIndex >= 0
+        && data.orderIndex <= 10000000000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentRecord(data, paymentId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'workerKey', 'workerName', 'workerPhone',
+          'amount', 'paymentDate', 'method', 'note', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'workerKey', 'workerName', 'workerPhone',
+          'amount', 'paymentDate', 'method', 'note', 'createdAt'
+        ])
+        && data.id is string
+        && isValidId(data.id)
+        && data.id == paymentId
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.workerKey is string
+        && data.workerKey.size() >= 1
+        && data.workerKey.size() <= 120
+        && data.workerName is string
+        && data.workerName.size() >= 1
+        && data.workerName.size() <= 120
+        && data.workerPhone is string
+        && data.workerPhone.size() <= 40
+        && data.amount is number
+        && data.amount > 0
+        && data.amount <= 100000000
+        && data.paymentDate is string
+        && data.paymentDate.size() == 10
+        && data.paymentDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.method in ['cash', 'bkash', 'nagad', 'rocket', 'bank', 'other']
+        && data.note is string
+        && data.note.size() <= 240
+        && data.createdAt is timestamp;
+    }
+
+    function isSheetOwner(sheetId) {
+      return exists(/databases/$(database)/documents/sheets/$(sheetId))
+        && get(/databases/$(database)/documents/sheets/$(sheetId)).data.ownerId == request.auth.uid;
+    }
+
+    // -------------------------------------------------------------------------
+    // /admins/{adminUid} - Verified Admin Registry
+    // -------------------------------------------------------------------------
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(adminUid)
+        && isValidAdminAccount(incoming(), adminUid)
+        && incoming().createdAt == request.time
+        && isAdmin();
+      allow update: if false;
+      allow delete: if isValidId(adminUid) && isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // /users/{userId} - Private User Profile
+    // -------------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && (isOwner(userId) || isAdmin())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'email', 'displayName', 'photoURL', 'defaultRate', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /sheets/{sheetId} - Dated Brick Kiln Tally Sheets
+    // -------------------------------------------------------------------------
+    match /sheets/{sheetId} {
+      allow get: if isValidId(sheetId) && (
+        resource == null ? isVerifiedUser() : (isOwner(existing().ownerId) || isAdmin())
+      );
+      allow list: if isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(sheetId)
+        && isValidTallySheet(incoming(), sheetId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(sheetId)
+        && isValidTallySheet(incoming(), sheetId)
+        && (isOwner(existing().ownerId) || isAdmin())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'sheetDate', 'ratePerThousand', 'totalAmount', 'updatedAt'
+          ])
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'entryCount', 'totalBricks', 'totalAmount', 'updatedAt'
+          ])
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'sheetDate', 'ratePerThousand', 'entryCount', 'totalBricks', 'totalAmount', 'updatedAt'
+          ])
+        );
+      allow delete: if isValidId(sheetId) && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    // -------------------------------------------------------------------------
+    // /workers/{workerId} - Worker Profiles & Biodata
+    // -------------------------------------------------------------------------
+    match /workers/{workerId} {
+      allow get: if isValidId(workerId) && (
+        resource == null ? isVerifiedUser() : (isOwner(existing().ownerId) || isAdmin())
+      );
+      allow list: if isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(workerId)
+        && isValidWorkerProfile(incoming(), workerId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(workerId)
+        && isValidWorkerProfile(incoming(), workerId)
+        && (isOwner(existing().ownerId) || isAdmin())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().workerKey == existing().workerKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'phone', 'address', 'roleNote', 'lastSheetDate', 'updatedAt'
+          ])
+        );
+      allow delete: if isValidId(workerId) && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    // -------------------------------------------------------------------------
+    // /entries/{entryId} - All Pati x Line Entries
+    // -------------------------------------------------------------------------
+    match /entries/{entryId} {
+      allow get: if isValidId(entryId) && (
+        resource == null ? isVerifiedUser() : (isOwner(existing().ownerId) || isAdmin())
+      );
+      allow list: if isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(entryId)
+        && isValidLedgerEntry(incoming(), entryId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isSheetOwner(incoming().sheetId);
+      allow update: if isVerifiedUser()
+        && isValidId(entryId)
+        && isValidLedgerEntry(incoming(), entryId)
+        && (isOwner(existing().ownerId) || isAdmin())
+        && incoming().id == existing().id
+        && incoming().sheetId == existing().sheetId
+        && incoming().ownerId == existing().ownerId
+        && incoming().orderIndex == existing().orderIndex
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'workerKey', 'name', 'qty1', 'qty2', 'updatedAt'
+          ])
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'sheetDate', 'ratePerThousand', 'updatedAt'
+          ])
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'workerKey', 'name', 'sheetDate', 'ratePerThousand', 'qty1', 'qty2', 'updatedAt'
+          ])
+        );
+      allow delete: if isValidId(entryId) && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    // -------------------------------------------------------------------------
+    // /payments/{paymentId} - Worker & Shop Payment Records
+    // -------------------------------------------------------------------------
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && (
+        resource == null ? isVerifiedUser() : (isOwner(existing().ownerId) || isAdmin())
+      );
+      allow list: if isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(paymentId)
+        && isValidPaymentRecord(incoming(), paymentId)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(paymentId) && (isOwner(existing().ownerId) || isAdmin());
+    }
+  }
+}

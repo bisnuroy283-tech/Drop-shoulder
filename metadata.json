@@ -1,0 +1,6 @@
+{
+  "name": "ইটভাটা লেজার | Brick Kiln Tally Sheet",
+  "description": "বাংলা ও ইংরেজি সাপোর্টেড ইটভাটা লেজার ও টালি শিট — প্রতি ১,০০০ ইটের দর অনুযায়ী স্বয়ংক্রিয় ইট ও টাকার হিসাব।",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
