@@ -404,7 +404,7 @@ async function createServer() {
         return;
       }
 
-      const botToken = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
+      const botToken = (process.env.TELEGRAM_BOT_TOKEN || '8831456387:AAHV2tngJfIlC-n4SckN2nBqfC5VciY6KwA').trim();
       const channelId = normalizeChannelId(process.env.TELEGRAM_CHANNEL_ID || '');
       if (!botToken || !channelId) {
         const missing = [
@@ -532,7 +532,7 @@ async function createServer() {
       }
 
       // 2. Read server-side secrets (never exposed to client)
-      const botToken = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
+      const botToken = (process.env.TELEGRAM_BOT_TOKEN || '8831456387:AAHV2tngJfIlC-n4SckN2nBqfC5VciY6KwA').trim();
       const channelId = normalizeChannelId(process.env.TELEGRAM_CHANNEL_ID || '');
 
       if (!botToken || !channelId) {
