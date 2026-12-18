@@ -30,6 +30,8 @@ export interface WorkerProfileDoc {
   phone: string;
   address: string;
   roleNote: string;
+  avatarUrl?: string;
+  avatarEmoji?: string;
   lastSheetDate: string; // YYYY-MM-DD
   createdAtMs: number;
   updatedAtMs: number;
