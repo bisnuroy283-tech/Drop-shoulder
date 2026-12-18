@@ -32,6 +32,7 @@ import {
   entriesToReceiptWorkItems,
 } from '../utils/paymentNotifications';
 import { exportPaymentReceiptPdf } from '../utils/pdfReport';
+import { sendTextBeeSms } from '../services/textbeePublisher';
 
 export interface PaymentModalTarget {
   workerKey: string;
@@ -82,6 +83,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const [note, setNote] = useState('');
   const [selectedEntryIds, setSelectedEntryIds] = useState<string[]>([]);
   const [postToTelegram, setPostToTelegram] = useState(false);
+  const [sendTextBeeSmsChecked, setSendTextBeeSmsChecked] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [savedReceipt, setSavedReceipt] = useState<{
@@ -220,6 +222,10 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       });
       setSavedReceipt({ payment, receiptText, remainingDue, workItems });
       setReceiptPhone(payment.workerPhone);
+
+      if (sendTextBeeSmsChecked && payment.workerPhone.trim()) {
+        void sendTextBeeSms(payment.workerPhone.trim(), receiptText, lang).catch(() => {});
+      }
     } finally {
       setSubmitting(false);
     }
@@ -727,6 +733,16 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                   <span>{t.postToTelegramToggle}</span>
                 </label>
               )}
+
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-emerald-700 dark:text-emerald-400 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={sendTextBeeSmsChecked}
+                  onChange={(e) => setSendTextBeeSmsChecked(e.target.checked)}
+                  className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-emerald-600 focus:ring-emerald-600 cursor-pointer"
+                />
+                <span>{t.sendTextBeeSmsToggle}</span>
+              </label>
 
               {validationError && (
                 <p role="alert" className="text-xs font-medium text-red-600 dark:text-red-400">

@@ -206,6 +206,10 @@ export interface TranslationStrings {
   telegramConfiguredReady: string;
   telegramConfiguredMissing: string;
   telegramNeedGoogleSignIn: string;
+  sendTextBeeSmsToggle: string;
+  textBeeConfiguredReady: string;
+  textBeeConfiguredMissing: string;
+  textBeeSmsSentSuccess: string;
 }
 
 export const translations: Record<Language, TranslationStrings> = {
@@ -422,6 +426,10 @@ export const translations: Record<Language, TranslationStrings> = {
       'সার্ভার Secrets-এ TELEGRAM_BOT_TOKEN ও TELEGRAM_CHANNEL_ID এখনো সেট করা নেই',
     telegramNeedGoogleSignIn:
       'Telegram-এ পোস্ট করতে গুগল অ্যাকাউন্ট দিয়ে সাইন-ইন থাকতে হবে।',
+    sendTextBeeSmsToggle: 'TextBee SMS গেটওয়ের মাধ্যমে ফোনে SMS পাঠান',
+    textBeeConfiguredReady: 'TextBee SMS API কনফিগার করা আছে',
+    textBeeConfiguredMissing: 'TEXTBEE_API_KEY সার্ভার এনভায়রনমেন্টে নেই',
+    textBeeSmsSentSuccess: 'TextBee SMS সফলভাবে পাঠানো হয়েছে!',
   },
   en: {
     brandTitle: 'Brick Kiln Ledger',
@@ -636,5 +644,9 @@ export const translations: Record<Language, TranslationStrings> = {
       'TELEGRAM_BOT_TOKEN and TELEGRAM_CHANNEL_ID are not set in server Secrets yet',
     telegramNeedGoogleSignIn:
       'Sign in with Google to publish posts to your Telegram channel.',
+    sendTextBeeSmsToggle: 'Send SMS via TextBee Gateway',
+    textBeeConfiguredReady: 'TextBee SMS API configured',
+    textBeeConfiguredMissing: 'TEXTBEE_API_KEY missing in server env',
+    textBeeSmsSentSuccess: 'TextBee SMS sent successfully!',
   },
 };

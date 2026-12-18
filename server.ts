@@ -506,6 +506,102 @@ async function createServer() {
     }
   });
 
+  app.post('/api/send-sms', async (req: Request, res: Response) => {
+    try {
+      const caller = await verifyFirebaseBearerToken(req.headers.authorization);
+      if (!caller) {
+        res.status(401).json({
+          ok: false,
+          code: 'UNAUTHORIZED',
+          error: 'Sign in with a verified Google account first.',
+        });
+        return;
+      }
+
+      const apiKey = (process.env.TEXTBEE_API_KEY || '').trim();
+      const deviceId = (process.env.TEXTBEE_DEVICE_ID || '').trim();
+
+      if (!apiKey) {
+        res.status(503).json({
+          ok: false,
+          code: 'TEXTBEE_NOT_CONFIGURED',
+          error: 'TEXTBEE_API_KEY is not configured on the server environment variables.',
+        });
+        return;
+      }
+
+      const body = (req.body || {}) as Record<string, unknown>;
+      const message = safeStr(body.message, 1000);
+      const rawRecipients = Array.isArray(body.recipients) ? body.recipients : [body.recipient];
+      const validRecipients: string[] = [];
+
+      for (const r of rawRecipients) {
+        const cleaned = String(r || '').replace(/[^0-9+]/g, '');
+        if (!cleaned) continue;
+        let normalized = cleaned;
+        if (normalized.startsWith('01') && normalized.length === 11) {
+          normalized = `+88${normalized}`;
+        } else if (normalized.startsWith('880') && normalized.length === 13) {
+          normalized = `+${normalized}`;
+        }
+        if (normalized.length >= 10) {
+          validRecipients.push(normalized);
+        }
+      }
+
+      if (!message || validRecipients.length === 0) {
+        res.status(400).json({
+          ok: false,
+          code: 'INVALID_SMS_PAYLOAD',
+          error: 'Message and at least one valid recipient phone number are required.',
+        });
+        return;
+      }
+
+      const payload: Record<string, unknown> = {
+        recipients: validRecipients,
+        message,
+      };
+      if (deviceId) {
+        payload.deviceId = deviceId;
+      }
+
+      const tbResp = await fetch('https://api.textbee.dev/api/v1/gateway/send-sms', {
+        method: 'POST',
+        headers: {
+          'x-api-key': apiKey,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(12_000),
+      });
+
+      const tbJson = (await tbResp.json().catch(() => null)) as Record<string, unknown> | null;
+
+      if (!tbResp.ok) {
+        res.status(tbResp.status >= 500 ? 502 : 400).json({
+          ok: false,
+          code: 'TEXTBEE_API_ERROR',
+          error: (tbJson?.message as string) || `TextBee HTTP ${tbResp.status}`,
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        data: tbJson?.data || tbJson,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Server error';
+      console.error('[TextBeeSmsError]', msg);
+      res.status(500).json({
+        ok: false,
+        code: 'TEXTBEE_SERVER_ERROR',
+        error: 'Failed to communicate with TextBee SMS Gateway.',
+      });
+    }
+  });
+
   app.post('/api/telegram-publish', async (req: Request, res: Response) => {
     let scopedIdempotencyKey: string | null = null;
 
