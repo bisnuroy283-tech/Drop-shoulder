@@ -100,13 +100,20 @@ function loadOutbox(): QueuedTelegramItem[] {
 
 function saveOutbox(items: QueuedTelegramItem[]): void {
   if (typeof window === 'undefined') return;
+  const trimmed = items.slice(-MAX_OUTBOX_ITEMS);
   try {
-    window.localStorage.setItem(
-      TELEGRAM_OUTBOX_KEY,
-      JSON.stringify(items.slice(-MAX_OUTBOX_ITEMS))
-    );
+    window.localStorage.setItem(TELEGRAM_OUTBOX_KEY, JSON.stringify(trimmed));
   } catch {
     // Ignore quota errors in offline storage
+  }
+  try {
+    window.dispatchEvent(
+      new CustomEvent('telegram-outbox-changed', {
+        detail: { count: trimmed.length },
+      })
+    );
+  } catch {
+    // Ignore
   }
 }
 
@@ -163,24 +170,19 @@ export async function publishPdfToTelegramChannel(params: {
     };
   }
 
-  const currentUser = auth.currentUser;
-  if (!currentUser) {
-    return {
-      ok: false,
-      code: 'NOT_SIGNED_IN',
-      error: 'Sign in with Google to send PDFs to Telegram.',
-    };
-  }
-
   try {
-    const idToken = await currentUser.getIdToken();
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    const currentUser = auth.currentUser;
+    if (currentUser) {
+      const idToken = await currentUser.getIdToken();
+      headers.Authorization = `Bearer ${idToken}`;
+    }
     const pdfBase64 = await blobToBase64(params.blob);
     const resp = await fetch('/api/telegram-send-pdf', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${idToken}`,
-      },
+      headers,
       body: JSON.stringify({
         idempotencyKey: params.idempotencyKey,
         fileName: params.fileName,
@@ -220,23 +222,18 @@ export async function publishPhotoToTelegramChannel(params: {
     };
   }
 
-  const currentUser = auth.currentUser;
-  if (!currentUser) {
-    return {
-      ok: false,
-      code: 'NOT_SIGNED_IN',
-      error: 'Sign in with Google to send photos to Telegram.',
-    };
-  }
-
   try {
-    const idToken = await currentUser.getIdToken();
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    const currentUser = auth.currentUser;
+    if (currentUser) {
+      const idToken = await currentUser.getIdToken();
+      headers.Authorization = `Bearer ${idToken}`;
+    }
     const resp = await fetch('/api/telegram-send-photo', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${idToken}`,
-      },
+      headers,
       body: JSON.stringify({
         idempotencyKey: params.idempotencyKey,
         fileName: params.fileName,
@@ -273,14 +270,6 @@ export async function publishToTelegramChannel(
     };
   }
 
-  if (!auth.currentUser) {
-    return {
-      ok: false,
-      code: 'NOT_SIGNED_IN',
-      error: 'Sign in with Google to publish photos to Telegram.',
-    };
-  }
-
   let generatedPdf: Awaited<
     ReturnType<typeof import('../utils/pdfReport').exportDailyTallyPdf>
   > | null = null;
@@ -291,7 +280,7 @@ export async function publishToTelegramChannel(
     if (payload.type === 'entry') {
       const singleEntry: CalculatedEntry = {
         id: payload.idempotencyKey,
-        ownerId: auth.currentUser.uid,
+        ownerId: auth.currentUser?.uid || 'local-offline-user',
         sheetId: 'telegram-entry',
         sheetDate: payload.data.sheetDate,
         name: payload.data.name,
@@ -397,26 +386,18 @@ export async function testTelegramConnection(
     };
   }
 
-  const currentUser = auth.currentUser;
-  if (!currentUser) {
-    return {
-      ok: false,
-      code: 'NOT_SIGNED_IN',
-      error:
-        lang === 'bn'
-          ? 'টেস্ট করতে গুগল অ্যাকাউন্ট দিয়ে সাইন-ইন করুন।'
-          : 'Sign in with Google first to test Telegram.',
-    };
-  }
-
   try {
-    const idToken = await currentUser.getIdToken();
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    const currentUser = auth.currentUser;
+    if (currentUser) {
+      const idToken = await currentUser.getIdToken();
+      headers.Authorization = `Bearer ${idToken}`;
+    }
     const resp = await fetch('/api/telegram-test', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${idToken}`,
-      },
+      headers,
       body: JSON.stringify({ lang }),
     });
     const data = (await resp.json().catch(() => null)) as TelegramTestResult | null;
@@ -460,18 +441,12 @@ export async function flushTelegramOutbox(): Promise<TelegramFlushSummary> {
       };
     }
 
-    if (!auth.currentUser) {
-      return {
-        sentCount: 0,
-        remainingCount: queue.length,
-        lastErrorCode: 'NOT_SIGNED_IN',
-      };
-    }
-
     let sentCount = 0;
     let lastErrorCode: string | undefined;
     let lastError: string | undefined;
     const nextQueue: QueuedTelegramItem[] = [];
+
+    let remaining = [...queue];
 
     for (let i = 0; i < queue.length; i++) {
       const item = queue[i];
@@ -479,6 +454,8 @@ export async function flushTelegramOutbox(): Promise<TelegramFlushSummary> {
 
       if (res.ok) {
         sentCount += 1;
+        remaining = [...nextQueue, ...queue.slice(i + 1)];
+        saveOutbox(remaining);
         continue;
       }
 
@@ -489,6 +466,7 @@ export async function flushTelegramOutbox(): Promise<TelegramFlushSummary> {
       if (
         res.code === 'OFFLINE_NETWORK' ||
         res.code === 'TELEGRAM_NETWORK_ERROR' ||
+        res.code === 'TELEGRAM_BAD_RESPONSE' ||
         res.code === 'TELEGRAM_NOT_CONFIGURED' ||
         res.code === 'NOT_SIGNED_IN' ||
         res.code === 'UNAUTHORIZED' ||
@@ -533,14 +511,6 @@ export async function enqueueAndFlushTelegram(
     };
   }
 
-  if (!auth.currentUser) {
-    return {
-      ok: false,
-      queued: true,
-      code: 'NOT_SIGNED_IN',
-    };
-  }
-
   const summary = await flushTelegramOutbox();
   const stillQueued = loadOutbox().some(
     (item) => item.payload.idempotencyKey === payload.idempotencyKey
@@ -582,8 +552,8 @@ export function formatTelegramStatusMessage(
 
   if (result.code === 'NOT_SIGNED_IN' || result.code === 'UNAUTHORIZED') {
     return lang === 'bn'
-      ? 'সেভ হয়েছে (Telegram চ্যানেলে ফটো পাঠাতে গুগল অ্যাকাউন্ট দিয়ে সাইন-ইন থাকতে হবে)।'
-      : 'Saved (sign in with Google to send queued photos to Telegram).';
+      ? 'সেভ হয়েছে (Telegram-এ ফটো পাঠাতে সার্ভার কানেকশন যাচাই করুন)।'
+      : 'Saved (check server connection to send queued photos to Telegram).';
   }
 
   return lang === 'bn'

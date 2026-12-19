@@ -1,10 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="96" fill="#0f172a"/>
-  <rect x="96" y="340" width="96" height="44" rx="6" fill="#ea580c"/>
-  <rect x="208" y="340" width="96" height="44" rx="6" fill="#c2410c"/>
-  <rect x="320" y="340" width="96" height="44" rx="6" fill="#ea580c"/>
-  <rect x="148" y="284" width="96" height="44" rx="6" fill="#f97316"/>
-  <rect x="260" y="284" width="96" height="44" rx="6" fill="#ea580c"/>
-  <polygon points="224,116 288,116 308,268 204,268" fill="#e2e8f0"/>
-  <rect x="216" y="100" width="80" height="20" rx="4" fill="#fb923c"/>
+  <defs>
+    <radialGradient id="bgGlow" cx="50%" cy="48%" r="52%">
+      <stop offset="0%" stop-color="#2c1810"/>
+      <stop offset="65%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#070c17"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" rx="108" fill="url(#bgGlow)"/>
+  <!-- Top brick -->
+  <polygon points="186,188 308,128 386,166 264,226" fill="#ff7315"/>
+  <polygon points="186,198 256,232 256,276 186,242" fill="#dc4c10"/>
+  <polygon points="266,232 386,174 386,218 266,276" fill="#f95700"/>
+  <!-- Left upper cap -->
+  <polygon points="128,218 176,194 176,234" fill="#fb923c"/>
+  <!-- Middle row -->
+  <polygon points="128,232 256,294 256,338 128,276" fill="#ea580c"/>
+  <polygon points="266,294 316,270 316,314 266,338" fill="#f59e0b"/>
+  <polygon points="326,265 386,236 386,280 326,309" fill="#fb923c"/>
+  <!-- Bottom row -->
+  <polygon points="128,290 186,318 186,368 128,340" fill="#c2410c"/>
+  <polygon points="196,323 256,352 256,402 196,373" fill="#d9480f"/>
+  <polygon points="266,352 386,294 386,344 266,402" fill="#fdba74"/>
 </svg>

@@ -1,13 +1,14 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Bell,
+  Calendar,
   MessageSquare,
   Trash2,
   X,
 } from 'lucide-react';
 import type { TranslationStrings } from '../i18n/translations';
 import type { AppNotificationItem, Language } from '../types/ledger';
-import { formatCleanNumber } from '../utils/ledger';
+import { formatCleanNumber, formatSheetDateParts } from '../utils/ledger';
 import { formatPaymentMethodLabel } from '../utils/paymentNotifications';
 import { sendTextBeeSms } from '../services/textbeePublisher';
 
@@ -41,6 +42,32 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
       ? Notification.permission
       : 'denied'
   );
+
+  const groupedByDate = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        dateIso: string;
+        items: AppNotificationItem[];
+        totalAmount: number;
+      }
+    >();
+    for (const item of notifications) {
+      const dateKey = item.paymentDate || '—';
+      const existing = map.get(dateKey);
+      if (existing) {
+        existing.items.push(item);
+        existing.totalAmount = Math.round((existing.totalAmount + item.amount) * 100) / 100;
+      } else {
+        map.set(dateKey, {
+          dateIso: dateKey,
+          items: [item],
+          totalAmount: item.amount,
+        });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.dateIso.localeCompare(a.dateIso));
+  }, [notifications]);
 
   if (!open) return null;
 
@@ -154,67 +181,90 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
               {t.noNotificationsYet}
             </div>
           ) : (
-            notifications.map((item) => {
-              const fb = feedbackById[item.id];
+            groupedByDate.map((group) => {
+              const dParts =
+                group.dateIso && group.dateIso !== '—'
+                  ? formatSheetDateParts(group.dateIso, lang)
+                  : null;
               return (
-                <div
-                  key={item.id}
-                  className={`p-4 space-y-2.5 ${
-                    item.read
-                      ? 'bg-white dark:bg-slate-900'
-                      : 'bg-orange-50/40 dark:bg-orange-950/15'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onOpenWorkerProfile(item.workerKey);
-                        onClose();
-                      }}
-                      className="text-left group cursor-pointer"
-                    >
-                      <div className="text-sm font-bold text-slate-900 dark:text-slate-100 group-hover:text-orange-600 dark:group-hover:text-orange-400">
-                        {item.title}
-                      </div>
-                      <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-                        {item.smsText || item.body}
-                      </p>
-                      <div className="text-[11px] text-slate-400 dark:text-slate-500 tabular-nums mt-1">
-                        {item.paymentDate} · {formatPaymentMethodLabel(item.method, lang)} ·{' '}
-                        {formatCleanNumber(item.amount)} {t.currencyShort}
-                        {item.workerPhone ? ` · ${item.workerPhone}` : ''}
-                      </div>
-                    </button>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void handleDirectSms(item)}
-                      disabled={sendingId === item.id || !item.workerPhone.trim()}
-                      className="min-h-[36px] px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
+                <div key={group.dateIso}>
+                  <div className="px-4 py-2 bg-slate-50 dark:bg-slate-950/70 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700 dark:text-slate-200 tabular-nums">
+                      <Calendar className="w-3.5 h-3.5 text-orange-600 dark:text-orange-400 shrink-0" aria-hidden="true" />
                       <span>
-                        {sendingId === item.id
-                          ? lang === 'bn'
-                            ? 'পাঠানো হচ্ছে...'
-                            : 'Sending...'
-                          : t.sendFreeSmsButton}
+                        {dParts ? `${dParts.isoDate} · ${dParts.weekday}` : group.dateIso}
                       </span>
-                    </button>
-                    {fb && (
-                      <span
-                        className={`text-[11px] font-semibold ${
-                          fb.ok
-                            ? 'text-emerald-700 dark:text-emerald-400'
-                            : 'text-red-600 dark:text-red-400'
-                        }`}
-                      >
-                        {fb.text}
-                      </span>
-                    )}
+                    </div>
+                    <span className="text-[11px] font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+                      {formatCleanNumber(group.totalAmount)} {t.currencyShort}
+                    </span>
+                  </div>
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {group.items.map((item) => {
+                      const fb = feedbackById[item.id];
+                      return (
+                        <div
+                          key={item.id}
+                          className={`p-4 space-y-2.5 ${
+                            item.read
+                              ? 'bg-white dark:bg-slate-900'
+                              : 'bg-orange-50/40 dark:bg-orange-950/15'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onOpenWorkerProfile(item.workerKey);
+                                onClose();
+                              }}
+                              className="text-left group cursor-pointer"
+                            >
+                              <div className="text-sm font-bold text-slate-900 dark:text-slate-100 group-hover:text-orange-600 dark:group-hover:text-orange-400">
+                                {item.title}
+                              </div>
+                              <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                                {item.smsText || item.body}
+                              </p>
+                              <div className="text-[11px] text-slate-400 dark:text-slate-500 tabular-nums mt-1">
+                                {item.paymentDate} · {formatPaymentMethodLabel(item.method, lang)} ·{' '}
+                                {formatCleanNumber(item.amount)} {t.currencyShort}
+                                {item.workerPhone ? ` · ${item.workerPhone}` : ''}
+                              </div>
+                            </button>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void handleDirectSms(item)}
+                              disabled={sendingId === item.id || !item.workerPhone.trim()}
+                              className="min-h-[36px] px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>
+                                {sendingId === item.id
+                                  ? lang === 'bn'
+                                    ? 'পাঠানো হচ্ছে...'
+                                    : 'Sending...'
+                                  : t.sendFreeSmsButton}
+                              </span>
+                            </button>
+                            {fb && (
+                              <span
+                                className={`text-[11px] font-semibold ${
+                                  fb.ok
+                                    ? 'text-emerald-700 dark:text-emerald-400'
+                                    : 'text-red-600 dark:text-red-400'
+                                }`}
+                              >
+                                {fb.text}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               );

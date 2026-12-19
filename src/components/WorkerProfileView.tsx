@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  Calendar,
   Check,
   Copy,
   Download,
@@ -56,6 +57,12 @@ interface WorkerProfileViewProps {
   onOpenSheet: (sheetId: string) => void;
   onOpenPaymentModal: () => void;
   onDeletePayment: (paymentId: string) => Promise<void>;
+  onDeleteEntry?: (
+    sheetId: string,
+    entryId: string,
+    ratePerThousand: number
+  ) => Promise<void>;
+  onDeleteWorker?: (workerKey: string) => Promise<void>;
   onSaveBiodata: (params: {
     workerKey: string;
     name: string;
@@ -79,6 +86,8 @@ export const WorkerProfileView: React.FC<WorkerProfileViewProps> = ({
   onOpenSheet,
   onOpenPaymentModal,
   onDeletePayment,
+  onDeleteEntry,
+  onDeleteWorker,
   onSaveBiodata,
   t,
 }) => {
@@ -98,6 +107,9 @@ export const WorkerProfileView: React.FC<WorkerProfileViewProps> = ({
     getTodayIsoDate().slice(0, 7)
   );
   const [copied, setCopied] = useState(false);
+  const [confirmDeleteWorker, setConfirmDeleteWorker] = useState(false);
+  const [deletingWorker, setDeletingWorker] = useState(false);
+  const [deletingEntryId, setDeletingEntryId] = useState<string | null>(null);
 
   const calculatedAll = useMemo(() => {
     const calc = toCalculatedEntries(workerEntries);
@@ -128,6 +140,60 @@ export const WorkerProfileView: React.FC<WorkerProfileViewProps> = ({
     }
     return calculatedAll.filter((e) => e.sheetDate.startsWith(activeMonth));
   }, [calculatedAll, period, activeMonth]);
+
+  const entriesByDate = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        dateIso: string;
+        entries: typeof filteredEntries;
+        totalBricks: number;
+        totalAmount: number;
+      }
+    >();
+    for (const entry of filteredEntries) {
+      const existing = map.get(entry.sheetDate);
+      if (existing) {
+        existing.entries.push(entry);
+        existing.totalBricks = Math.round((existing.totalBricks + entry.totalBricks) * 1000) / 1000;
+        existing.totalAmount = Math.round((existing.totalAmount + entry.totalAmount) * 100) / 100;
+      } else {
+        map.set(entry.sheetDate, {
+          dateIso: entry.sheetDate,
+          entries: [entry],
+          totalBricks: entry.totalBricks,
+          totalAmount: entry.totalAmount,
+        });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.dateIso.localeCompare(a.dateIso));
+  }, [filteredEntries]);
+
+  const paymentsByDate = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        dateIso: string;
+        payments: PaymentRecord[];
+        totalAmount: number;
+      }
+    >();
+    for (const p of workerPayments) {
+      const dateKey = p.paymentDate || '—';
+      const existing = map.get(dateKey);
+      if (existing) {
+        existing.payments.push(p);
+        existing.totalAmount = Math.round((existing.totalAmount + p.amount) * 100) / 100;
+      } else {
+        map.set(dateKey, {
+          dateIso: dateKey,
+          payments: [p],
+          totalAmount: p.amount,
+        });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.dateIso.localeCompare(a.dateIso));
+  }, [workerPayments]);
 
   const totalBricks = filteredEntries.reduce((sum, e) => sum + e.totalBricks, 0);
   const totalAmount = filteredEntries.reduce((sum, e) => sum + e.totalAmount, 0);
@@ -291,8 +357,61 @@ export const WorkerProfileView: React.FC<WorkerProfileViewProps> = ({
               <Wallet className="w-3.5 h-3.5" aria-hidden="true" />
               <span>{t.makePaymentAction}</span>
             </button>
+            {onDeleteWorker && (
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteWorker((prev) => !prev)}
+                aria-label={lang === 'bn' ? 'প্রোফাইল ডিলিট করুন' : 'Delete profile'}
+                title={lang === 'bn' ? 'প্রোফাইল ডিলিট করুন' : 'Delete profile'}
+                className="no-print min-h-[40px] px-3 rounded-xl border border-red-200 dark:border-red-900/60 text-xs font-semibold text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{lang === 'bn' ? 'প্রোফাইল ডিলিট' : 'Delete Profile'}</span>
+              </button>
+            )}
           </div>
         </div>
+
+        {confirmDeleteWorker && onDeleteWorker && (
+          <div className="no-print rounded-xl border border-red-200 dark:border-red-900/70 bg-red-50 dark:bg-red-950/40 p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <span className="text-xs font-semibold text-red-800 dark:text-red-200">
+              {lang === 'bn'
+                ? `“${displayName}” প্রোফাইল ও এর সব হিসাব/পেমেন্ট মুছে ফেলবেন?`
+                : `Delete “${displayName}” profile and all associated entries and payments?`}
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={deletingWorker}
+                onClick={async () => {
+                  setDeletingWorker(true);
+                  try {
+                    await onDeleteWorker(workerKey);
+                  } finally {
+                    setDeletingWorker(false);
+                    setConfirmDeleteWorker(false);
+                  }
+                }}
+                className="min-h-[36px] px-3.5 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+              >
+                {deletingWorker
+                  ? lang === 'bn'
+                    ? 'ডিলিট হচ্ছে...'
+                    : 'Deleting...'
+                  : lang === 'bn'
+                  ? 'হ্যাঁ, ডিলিট করুন'
+                  : 'Yes, Delete'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteWorker(false)}
+                className="min-h-[36px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                {t.cancelAction}
+              </button>
+            </div>
+          </div>
+        )}
 
         <div>
           <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">
@@ -548,90 +667,139 @@ export const WorkerProfileView: React.FC<WorkerProfileViewProps> = ({
         )}
       </div>
 
-      {/* Entries Table */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 text-xs font-semibold text-slate-600 dark:text-slate-400">
-                <th className="py-3 pl-4 pr-2">{t.colDate}</th>
-                <th className="py-3 px-2">{t.colCalc}</th>
-                <th className="py-3 px-2 text-right">{t.colBricks}</th>
-                <th className="py-3 px-2 text-right">{t.colAmount}</th>
-                <th className="no-print py-3 pl-2 pr-4 text-right w-12"></th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
-              {filteredEntries.map((entry) => {
-                const dParts = formatSheetDateParts(entry.sheetDate, lang);
-                const isPaid = paidEntryIds?.has(entry.id) ?? false;
-                return (
-                  <tr
-                    key={entry.id}
-                    className={`transition-colors ${
-                      isPaid
-                        ? 'bg-blue-50/80 dark:bg-blue-950/30 hover:bg-blue-100/70 dark:hover:bg-blue-950/45'
-                        : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
-                    }`}
-                  >
-                    <td className="py-3 pl-4 pr-2 text-xs font-medium text-slate-700 dark:text-slate-300 tabular-nums whitespace-nowrap">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className={isPaid ? 'text-blue-800 dark:text-blue-200 font-semibold' : ''}>
-                          {dParts.isoDate} · {dParts.weekday}
-                        </span>
-                        {isPaid && (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-blue-600 text-white text-[10px] font-bold whitespace-nowrap">
-                            <Check className="w-2.5 h-2.5" aria-hidden="true" />
-                            <span>{t.paidBadgeLabel}</span>
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    <td className="py-3 px-2 font-mono tabular-nums text-xs sm:text-sm text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                      {formatCleanNumber(entry.qty1)} × {formatCleanNumber(entry.qty2)}
-                    </td>
-                    <td className="py-3 px-2 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
-                      {formatCleanNumber(entry.totalBricks)}
-                    </td>
-                    <td
-                      className={`py-3 px-2 text-right font-mono tabular-nums font-bold whitespace-nowrap ${
-                        isPaid
-                          ? 'text-blue-700 dark:text-blue-300'
-                          : 'text-emerald-700 dark:text-emerald-400'
-                      }`}
-                    >
-                      {formatCleanNumber(entry.totalAmount)} {t.currencyShort}
-                    </td>
-                    <td className="no-print py-2 pl-2 pr-4 text-right">
-                      <button
-                        type="button"
-                        onClick={() => onOpenSheet(entry.sheetId)}
-                        title={t.openFullSheet}
-                        aria-label={t.openFullSheet}
-                        className="w-9 h-9 rounded-lg text-slate-400 hover:text-orange-600 dark:hover:text-orange-400 inline-flex items-center justify-center cursor-pointer"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-            <tfoot>
-              <tr className="border-t-2 border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/70 font-bold">
-                <td colSpan={2} className="py-3.5 pl-4 pr-2 text-xs sm:text-sm text-slate-800 dark:text-slate-200">
-                  {t.grandTotal} ({t.entriesCount(filteredEntries.length)})
-                </td>
-                <td className="py-3.5 px-2 text-right font-mono tabular-nums text-sm sm:text-base text-slate-950 dark:text-white whitespace-nowrap">
-                  {formatCleanNumber(totalBricks)}
-                </td>
-                <td className="py-3.5 px-2 text-right font-mono tabular-nums text-sm sm:text-base text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
-                  {formatCleanNumber(totalAmount)} {t.currencyUnit}
-                </td>
-                <td className="no-print" />
-              </tr>
-            </tfoot>
-          </table>
+      {/* Date-by-Date Divided Work Entries */}
+      <div className="space-y-3">
+        {entriesByDate.length === 0 ? (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+            {t.noMatchTitle}
+          </div>
+        ) : (
+          entriesByDate.map((group) => {
+            const dParts = formatSheetDateParts(group.dateIso, lang);
+            return (
+              <div
+                key={group.dateIso}
+                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden transition-colors"
+              >
+                <div className="px-4 sm:px-5 py-3 bg-slate-50/90 dark:bg-slate-950/70 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Calendar className="w-4 h-4 text-orange-600 dark:text-orange-400 shrink-0" aria-hidden="true" />
+                    <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                      {dParts.isoDate} · {dParts.weekday}
+                    </span>
+                    <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+                      ({t.entriesCount(group.entries.length)})
+                    </span>
+                  </div>
+                  <div className="font-mono tabular-nums text-xs sm:text-sm font-bold flex items-center gap-3 shrink-0">
+                    <span className="text-slate-700 dark:text-slate-300">
+                      {formatCleanNumber(group.totalBricks)} {t.bricksUnit}
+                    </span>
+                    <span className="text-emerald-700 dark:text-emerald-400">
+                      {formatCleanNumber(group.totalAmount)} {t.currencyShort}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
+                      {group.entries.map((entry) => {
+                        const isPaid = paidEntryIds?.has(entry.id) ?? false;
+                        return (
+                          <tr
+                            key={entry.id}
+                            className={`transition-colors ${
+                              isPaid
+                                ? 'bg-blue-50/80 dark:bg-blue-950/30 hover:bg-blue-100/70 dark:hover:bg-blue-950/45'
+                                : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
+                            }`}
+                          >
+                            <td className="py-3 pl-4 pr-2 font-mono tabular-nums text-xs sm:text-sm text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span>
+                                  {formatCleanNumber(entry.qty1)} × {formatCleanNumber(entry.qty2)}
+                                </span>
+                                {isPaid && (
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-blue-600 text-white text-[10px] font-bold whitespace-nowrap">
+                                    <Check className="w-2.5 h-2.5" aria-hidden="true" />
+                                    <span>{t.paidBadgeLabel}</span>
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-3 px-2 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                              {formatCleanNumber(entry.totalBricks)} {t.bricksUnit}
+                            </td>
+                            <td
+                              className={`py-3 px-2 text-right font-mono tabular-nums font-bold whitespace-nowrap ${
+                                isPaid
+                                  ? 'text-blue-700 dark:text-blue-300'
+                                  : 'text-emerald-700 dark:text-emerald-400'
+                              }`}
+                            >
+                              {formatCleanNumber(entry.totalAmount)} {t.currencyShort}
+                            </td>
+                            <td className="no-print py-2 pl-2 pr-3 text-right whitespace-nowrap w-20">
+                              <div className="inline-flex items-center justify-end gap-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenSheet(entry.sheetId)}
+                                  title={t.openFullSheet}
+                                  aria-label={t.openFullSheet}
+                                  className="w-8 h-8 rounded-lg text-slate-400 hover:text-orange-600 dark:hover:text-orange-400 inline-flex items-center justify-center cursor-pointer"
+                                >
+                                  <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                                </button>
+                                {onDeleteEntry && (
+                                  <button
+                                    type="button"
+                                    disabled={deletingEntryId === entry.id}
+                                    onClick={async () => {
+                                      setDeletingEntryId(entry.id);
+                                      try {
+                                        await onDeleteEntry(
+                                          entry.sheetId,
+                                          entry.id,
+                                          entry.ratePerThousand
+                                        );
+                                      } finally {
+                                        setDeletingEntryId(null);
+                                      }
+                                    }}
+                                    title={t.deleteAction}
+                                    aria-label={t.deleteAction}
+                                    className="w-8 h-8 rounded-lg text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 disabled:opacity-40 inline-flex items-center justify-center cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })
+        )}
+
+        {/* Overall Grand Total */}
+        <div className="bg-white dark:bg-slate-900 border-2 border-slate-200 dark:border-slate-700 rounded-2xl px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 font-bold">
+          <div className="text-xs sm:text-sm text-slate-800 dark:text-slate-200">
+            {t.grandTotal} ({t.daysCount(entriesByDate.length)} · {t.entriesCount(filteredEntries.length)})
+          </div>
+          <div className="font-mono tabular-nums text-sm sm:text-base flex items-center gap-4">
+            <span className="text-slate-950 dark:text-white">
+              {formatCleanNumber(totalBricks)} {t.bricksUnit}
+            </span>
+            <span className="text-emerald-700 dark:text-emerald-400">
+              {formatCleanNumber(totalAmount)} {t.currencyUnit}
+            </span>
+          </div>
         </div>
       </div>
 
@@ -661,159 +829,182 @@ export const WorkerProfileView: React.FC<WorkerProfileViewProps> = ({
             {t.noPaymentsYet}
           </div>
         ) : (
-          <div className="divide-y divide-slate-100 dark:divide-slate-800">
-            {workerPayments.map((p) => {
-              const targetPhone = p.workerPhone || workerProfile?.phone || '';
-              const mappedIds = getPaidEntryIdsForPayment(p.id);
-              const mappedIdSet = new Set(mappedIds);
-              const paymentEntries =
-                mappedIds.length > 0
-                  ? calculatedAll.filter((e) => mappedIdSet.has(e.id))
-                  : [];
-              const paymentWorkItems =
-                paymentEntries.length > 0
-                  ? entriesToReceiptWorkItems(paymentEntries, sheetTitleById, t.sheetTitle)
-                  : allReceiptWorkItems;
-              const paymentBricks = paymentWorkItems.reduce(
-                (sum, item) => sum + item.totalBricks,
-                0
-              );
-              const receiptMsg = buildPaymentReceiptText({
-                workerName: displayName,
-                amount: p.amount,
-                paymentDate: p.paymentDate,
-                method: p.method,
-                note: p.note,
-                totalEarned: lifetimeEarned,
-                totalPaidAfter: lifetimePaid,
-                remainingDue,
-                workItems: paymentWorkItems,
-                lang,
-              });
-              const smsFb = smsFeedbackById[p.id];
+          <div className="divide-y divide-slate-200 dark:divide-slate-800">
+            {paymentsByDate.map((pGroup) => {
+              const pParts =
+                pGroup.dateIso && pGroup.dateIso !== '—'
+                  ? formatSheetDateParts(pGroup.dateIso, lang)
+                  : null;
               return (
-                <div
-                  key={p.id}
-                  className="p-4 sm:px-5 bg-blue-50/35 dark:bg-blue-950/15 flex flex-col gap-2.5"
-                >
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                          {displayName}
-                        </span>
-                        {paymentBricks > 0 && (
-                          <span className="font-mono tabular-nums text-xs font-semibold text-blue-800 dark:text-blue-200">
-                            · {formatCleanNumber(paymentBricks)} {t.bricksUnit}
-                          </span>
-                        )}
-                        <span className="font-mono tabular-nums text-sm font-bold text-blue-700 dark:text-blue-300">
-                          · {formatCleanNumber(p.amount)} {t.currencyUnit}
-                        </span>
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-blue-600 text-white text-[10px] font-bold">
-                          <Check className="w-2.5 h-2.5" aria-hidden="true" />
-                          <span>{formatPaymentMethodLabel(p.method, lang)}</span>
-                        </span>
-                      </div>
-                      <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                        {p.paymentDate}
-                        {targetPhone ? ` · ${targetPhone}` : ''}
-                        {p.note ? ` · ${p.note}` : ''}
-                      </div>
+                <div key={pGroup.dateIso}>
+                  <div className="px-4 sm:px-5 py-2.5 bg-slate-50/90 dark:bg-slate-950/70 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-slate-200 tabular-nums">
+                      <Calendar className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" aria-hidden="true" />
+                      <span>
+                        {pParts ? `${pParts.isoDate} · ${pParts.weekday}` : pGroup.dateIso}
+                      </span>
                     </div>
-
-                    <div className="no-print flex flex-wrap items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void generateAndOpenPdf(() =>
-                            exportPaymentReceiptPdf({
-                              workerName: displayName,
-                              workerPhone: targetPhone,
-                              amount: p.amount,
-                              paymentDate: p.paymentDate,
-                              note: p.note,
-                              totalEarned: lifetimeEarned,
-                              totalPaidAfter: lifetimePaid,
-                              remainingDue,
-                              workItems: paymentWorkItems,
-                              lang,
-                            })
-                          );
-                        }}
-                        className="min-h-[34px] px-2.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 text-[11px] font-semibold text-blue-800 dark:text-blue-200 hover:bg-blue-100 dark:hover:bg-blue-900/60 inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>{t.downloadReceiptPdf}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={smsSendingId === p.id || !targetPhone.trim()}
-                        onClick={async () => {
-                          if (!targetPhone.trim() || smsSendingId === p.id) return;
-                          setSmsSendingId(p.id);
-                          setSmsFeedbackById((prev) => {
-                            const next = { ...prev };
-                            delete next[p.id];
-                            return next;
-                          });
-                          try {
-                            const res = await sendTextBeeSms(targetPhone.trim(), receiptMsg, lang);
-                            setSmsFeedbackById((prev) => ({
-                              ...prev,
-                              [p.id]: {
-                                ok: res.ok,
-                                text: res.ok
-                                  ? t.textBeeSmsSentSuccess
-                                  : res.error || (lang === 'bn' ? 'SMS পাঠানো যায়নি।' : 'Failed to send SMS.'),
-                              },
-                            }));
-                          } catch (err) {
-                            setSmsFeedbackById((prev) => ({
-                              ...prev,
-                              [p.id]: {
-                                ok: false,
-                                text: err instanceof Error ? err.message : 'SMS error',
-                              },
-                            }));
-                          } finally {
-                            setSmsSendingId(null);
-                          }
-                        }}
-                        className="min-h-[34px] px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>
-                          {smsSendingId === p.id
-                            ? lang === 'bn'
-                              ? 'পাঠানো হচ্ছে...'
-                              : 'Sending...'
-                            : t.sendFreeSmsButton}
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => void onDeletePayment(p.id)}
-                        aria-label={t.deleteAction}
-                        className="w-8 h-[34px] rounded-lg text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center justify-center cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
+                    <div className="font-mono tabular-nums text-xs font-bold text-blue-700 dark:text-blue-300">
+                      {formatCleanNumber(pGroup.totalAmount)} {t.currencyShort}
                     </div>
                   </div>
-                  {smsFb && (
-                    <div
-                      className={`text-[11px] font-semibold ${
-                        smsFb.ok
-                          ? 'text-emerald-700 dark:text-emerald-400'
-                          : 'text-red-600 dark:text-red-400'
-                      }`}
-                    >
-                      {smsFb.text}
-                    </div>
-                  )}
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {pGroup.payments.map((p) => {
+                      const targetPhone = p.workerPhone || workerProfile?.phone || '';
+                      const mappedIds = getPaidEntryIdsForPayment(p.id);
+                      const mappedIdSet = new Set(mappedIds);
+                      const paymentEntries =
+                        mappedIds.length > 0
+                          ? calculatedAll.filter((e) => mappedIdSet.has(e.id))
+                          : [];
+                      const paymentWorkItems =
+                        paymentEntries.length > 0
+                          ? entriesToReceiptWorkItems(paymentEntries, sheetTitleById, t.sheetTitle)
+                          : allReceiptWorkItems;
+                      const paymentBricks = paymentWorkItems.reduce(
+                        (sum, item) => sum + item.totalBricks,
+                        0
+                      );
+                      const receiptMsg = buildPaymentReceiptText({
+                        workerName: displayName,
+                        amount: p.amount,
+                        paymentDate: p.paymentDate,
+                        method: p.method,
+                        note: p.note,
+                        totalEarned: lifetimeEarned,
+                        totalPaidAfter: lifetimePaid,
+                        remainingDue,
+                        workItems: paymentWorkItems,
+                        lang,
+                      });
+                      const smsFb = smsFeedbackById[p.id];
+                      return (
+                        <div
+                          key={p.id}
+                          className="p-4 sm:px-5 bg-blue-50/35 dark:bg-blue-950/15 flex flex-col gap-2.5"
+                        >
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                                  {displayName}
+                                </span>
+                                {paymentBricks > 0 && (
+                                  <span className="font-mono tabular-nums text-xs font-semibold text-blue-800 dark:text-blue-200">
+                                    · {formatCleanNumber(paymentBricks)} {t.bricksUnit}
+                                  </span>
+                                )}
+                                <span className="font-mono tabular-nums text-sm font-bold text-blue-700 dark:text-blue-300">
+                                  · {formatCleanNumber(p.amount)} {t.currencyUnit}
+                                </span>
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-blue-600 text-white text-[10px] font-bold">
+                                  <Check className="w-2.5 h-2.5" aria-hidden="true" />
+                                  <span>{formatPaymentMethodLabel(p.method, lang)}</span>
+                                </span>
+                              </div>
+                              <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                                {p.paymentDate}
+                                {targetPhone ? ` · ${targetPhone}` : ''}
+                                {p.note ? ` · ${p.note}` : ''}
+                              </div>
+                            </div>
+
+                            <div className="no-print flex flex-wrap items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void generateAndOpenPdf(() =>
+                                    exportPaymentReceiptPdf({
+                                      workerName: displayName,
+                                      workerPhone: targetPhone,
+                                      amount: p.amount,
+                                      paymentDate: p.paymentDate,
+                                      note: p.note,
+                                      totalEarned: lifetimeEarned,
+                                      totalPaidAfter: lifetimePaid,
+                                      remainingDue,
+                                      workItems: paymentWorkItems,
+                                      lang,
+                                    })
+                                  );
+                                }}
+                                className="min-h-[34px] px-2.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 text-[11px] font-semibold text-blue-800 dark:text-blue-200 hover:bg-blue-100 dark:hover:bg-blue-900/60 inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>{t.downloadReceiptPdf}</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={smsSendingId === p.id || !targetPhone.trim()}
+                                onClick={async () => {
+                                  if (!targetPhone.trim() || smsSendingId === p.id) return;
+                                  setSmsSendingId(p.id);
+                                  setSmsFeedbackById((prev) => {
+                                    const next = { ...prev };
+                                    delete next[p.id];
+                                    return next;
+                                  });
+                                  try {
+                                    const res = await sendTextBeeSms(targetPhone.trim(), receiptMsg, lang);
+                                    setSmsFeedbackById((prev) => ({
+                                      ...prev,
+                                      [p.id]: {
+                                        ok: res.ok,
+                                        text: res.ok
+                                          ? t.textBeeSmsSentSuccess
+                                          : res.error || (lang === 'bn' ? 'SMS পাঠানো যায়নি।' : 'Failed to send SMS.'),
+                                      },
+                                    }));
+                                  } catch (err) {
+                                    setSmsFeedbackById((prev) => ({
+                                      ...prev,
+                                      [p.id]: {
+                                        ok: false,
+                                        text: err instanceof Error ? err.message : 'SMS error',
+                                      },
+                                    }));
+                                  } finally {
+                                    setSmsSendingId(null);
+                                  }
+                                }}
+                                className="min-h-[34px] px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>
+                                  {smsSendingId === p.id
+                                    ? lang === 'bn'
+                                      ? 'পাঠানো হচ্ছে...'
+                                      : 'Sending...'
+                                    : t.sendFreeSmsButton}
+                                </span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => void onDeletePayment(p.id)}
+                                aria-label={t.deleteAction}
+                                className="w-8 h-[34px] rounded-lg text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center justify-center cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            </div>
+                          </div>
+                          {smsFb && (
+                            <div
+                              className={`text-[11px] font-semibold ${
+                                smsFb.ok
+                                  ? 'text-emerald-700 dark:text-emerald-400'
+                                  : 'text-red-600 dark:text-red-400'
+                              }`}
+                            >
+                              {smsFb.text}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               );
             })}

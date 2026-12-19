@@ -2,7 +2,6 @@ import { onAuthStateChanged, type User } from 'firebase/auth';
 import { Bell, Send } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AdminPanelView } from './components/AdminPanelView';
-import { AuthGate } from './components/AuthGate';
 import { BottomNav } from './components/BottomNav';
 import { BrandMark } from './components/BrandMark';
 import { DailyPlateChartSection } from './components/DailyPlateChartSection';
@@ -21,8 +20,6 @@ import { WorkersDirectory } from './components/WorkersDirectory';
 import { PdfViewerProvider } from './contexts/PdfViewerContext';
 import {
   auth,
-  formatGoogleAuthError,
-  signInWithGoogle,
   signOutUser,
 } from './firebase';
 import { translations } from './i18n/translations';
@@ -57,6 +54,7 @@ import {
   offlineDeleteEntry,
   offlineDeletePayment,
   offlineDeleteSheet,
+  offlineDeleteWorker,
   offlineEnsureSheetForDate,
   offlineSaveWorkerBiodata,
   offlineSyncDailyChart,
@@ -69,6 +67,7 @@ import {
   enqueueAndFlushTelegram,
   flushTelegramOutbox,
   formatTelegramStatusMessage,
+  getPendingTelegramCount,
 } from './services/telegramPublisher';
 import type {
   AppNotificationItem,
@@ -121,14 +120,12 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
-  const [signingIn, setSigningIn] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
 
   const [offlineMode, setOfflineMode] = useState<boolean>(() => {
     try {
-      return window.localStorage.getItem(OFFLINE_MODE_PREF_KEY) === 'true';
+      return window.localStorage.getItem(OFFLINE_MODE_PREF_KEY) !== 'false';
     } catch {
-      return false;
+      return true;
     }
   });
 
@@ -289,24 +286,26 @@ export default function App() {
     })();
   }, [user, offlineData]);
 
-  // Auto-flush queued Telegram posts on app load / auth ready and whenever internet reconnects
+  // Auto-flush queued Telegram posts on app load, reconnect, foreground resume, and periodic retry
   useEffect(() => {
-    if (!authReady || !user) return;
+    let retryTimer: number | null = null;
 
     const runAutoSync = () => {
-      if (!navigator.onLine) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      if (getPendingTelegramCount() === 0) return;
       void flushTelegramOutbox().then((summary) => {
         if (summary.sentCount > 0) {
           showTelegramNotice(
             true,
             lang === 'bn'
-              ? `ইন্টারনেট যুক্ত হওয়ায় জমে থাকা ${summary.sentCount}টি হিসাব Telegram-এ পাঠানো হয়েছে!`
+              ? `ইন্টারনেট যুক্ত হওয়ায় লোকাল স্টোরেজে থাকা ${summary.sentCount}টি হিসাব Telegram-এ পাঠানো হয়েছে!`
               : `Synced ${summary.sentCount} queued ${summary.sentCount === 1 ? 'post' : 'posts'} to Telegram!`
           );
         } else if (
           summary.remainingCount > 0 &&
           summary.lastErrorCode &&
-          summary.lastErrorCode !== 'OFFLINE_NETWORK'
+          summary.lastErrorCode !== 'OFFLINE_NETWORK' &&
+          summary.lastErrorCode !== 'TELEGRAM_NETWORK_ERROR'
         ) {
           showTelegramNotice(
             false,
@@ -323,10 +322,31 @@ export default function App() {
       });
     };
 
+    const handleOnline = () => {
+      runAutoSync();
+      if (retryTimer) window.clearTimeout(retryTimer);
+      // Follow-up retry in case DNS/socket finishes settling shortly after 'online'
+      retryTimer = window.setTimeout(runAutoSync, 2000);
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        runAutoSync();
+      }
+    };
+
     runAutoSync();
-    window.addEventListener('online', runAutoSync);
-    return () => window.removeEventListener('online', runAutoSync);
-  }, [authReady, user, lang]);
+    window.addEventListener('online', handleOnline);
+    document.addEventListener('visibilitychange', handleVisibility);
+    const intervalId = window.setInterval(runAutoSync, 25000);
+
+    return () => {
+      if (retryTimer) window.clearTimeout(retryTimer);
+      window.clearInterval(intervalId);
+      window.removeEventListener('online', handleOnline);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [lang]);
 
   const sheets = isUsingOffline ? offlineData.sheets : cloudSheets;
   const workers = isUsingOffline ? offlineData.workers : cloudWorkers;
@@ -456,42 +476,11 @@ export default function App() {
     return sheetId;
   };
 
-  const handleSignIn = async () => {
-    setSigningIn(true);
-    setAuthError(null);
-    try {
-      await signInWithGoogle();
-    } catch (err) {
-      setAuthError(formatGoogleAuthError(err, lang));
-    } finally {
-      setSigningIn(false);
-    }
-  };
-
-  const handleUseOffline = () => {
-    setOfflineMode(true);
-    setAuthError(null);
-    try {
-      window.localStorage.setItem(OFFLINE_MODE_PREF_KEY, 'true');
-    } catch {
-      // Ignore
-    }
-  };
-
   const handleSignOut = async () => {
     await signOutUser();
-    setOfflineMode(false);
+    setOfflineMode(true);
     setActiveSheetId(null);
     setWorkspaceTab('chart');
-  };
-
-  const handleSwitchToGoogle = () => {
-    setOfflineMode(false);
-    try {
-      window.localStorage.removeItem(OFFLINE_MODE_PREF_KEY);
-    } catch {
-      // Ignore
-    }
   };
 
   const scheduleMetaUpdate = (
@@ -592,6 +581,8 @@ export default function App() {
             ratePerThousand: currentRate,
             totalAmount,
           },
+        }).then((tgRes) => {
+          showTelegramNotice(tgRes.ok, formatTelegramStatusMessage(tgRes, lang));
         });
       } else if (user) {
         const entryId = await addCloudEntry({
@@ -1083,29 +1074,71 @@ export default function App() {
     }
   };
 
-  if (!authReady) {
-    return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6">
-        <div className="text-sm font-medium text-slate-500 dark:text-slate-400">
-          {t.loadingSheets}
-        </div>
-      </div>
-    );
-  }
+  const handleDeleteEntryFromProfile = async (
+    sheetId: string,
+    entryId: string,
+    ratePerThousand: number
+  ) => {
+    try {
+      if (isUsingOffline) {
+        setOfflineData((prev) =>
+          offlineDeleteEntry(prev, {
+            sheetId,
+            entryId,
+            ratePerThousand,
+          })
+        );
+      } else {
+        const targetSheetEntries = allEntries.filter((e) => e.sheetId === sheetId);
+        await deleteCloudEntry({
+          sheetId,
+          entryId,
+          ratePerThousand,
+          currentEntries: targetSheetEntries,
+        });
+      }
+    } catch (err) {
+      setSyncError(err instanceof Error ? err.message : String(err));
+    }
+  };
 
-  if (!user && !offlineMode) {
-    return (
-      <AuthGate
-        lang={lang}
-        onLangChange={setLang}
-        onSignIn={() => void handleSignIn()}
-        onUseOffline={handleUseOffline}
-        signingIn={signingIn}
-        authError={authError}
-        t={t}
-      />
-    );
-  }
+  const handleDeleteWorkerProfile = async (workerKey: string) => {
+    const cleanKey = normalizeWorkerKey(workerKey);
+    try {
+      if (isUsingOffline) {
+        const matchedPaymentIds = allPayments
+          .filter((p) => (p.workerKey || normalizeWorkerKey(p.workerName)) === cleanKey)
+          .map((p) => p.id);
+        setOfflineData((prev) => offlineDeleteWorker(prev, cleanKey));
+        for (const pid of matchedPaymentIds) {
+          removePaidEntriesForPayment(pid);
+        }
+      } else {
+        const matchingEntries = allEntries.filter(
+          (e) => (e.workerKey || normalizeWorkerKey(e.name)) === cleanKey
+        );
+        const matchingPayments = allPayments.filter(
+          (p) => (p.workerKey || normalizeWorkerKey(p.workerName)) === cleanKey
+        );
+        for (const entry of matchingEntries) {
+          const sheetRows = allEntries.filter((e) => e.sheetId === entry.sheetId);
+          await deleteCloudEntry({
+            sheetId: entry.sheetId,
+            entryId: entry.id,
+            ratePerThousand: entry.ratePerThousand,
+            currentEntries: sheetRows,
+          });
+        }
+        for (const payment of matchingPayments) {
+          await deleteCloudPayment(payment.id);
+          removePaidEntriesForPayment(payment.id);
+        }
+      }
+      setSelectedWorkerKey(null);
+    } catch (err) {
+      setSyncError(err instanceof Error ? err.message : String(err));
+    }
+  };
 
   const navLinks: { id: WorkspaceTab; label: string }[] = [
     { id: 'chart', label: t.navDailyChart },
@@ -1419,6 +1452,8 @@ export default function App() {
                 )
               }
               onDeletePayment={handleDeletePayment}
+              onDeleteEntry={handleDeleteEntryFromProfile}
+              onDeleteWorker={handleDeleteWorkerProfile}
               onSaveBiodata={handleSaveBiodata}
               t={t}
             />
@@ -1469,7 +1504,6 @@ export default function App() {
             onLangChange={setLang}
             onThemeChange={setTheme}
             onSignOut={() => void handleSignOut()}
-            onSwitchToGoogle={handleSwitchToGoogle}
             onRestoreBackup={handleRestoreBackup}
             t={t}
           />
@@ -1480,7 +1514,7 @@ export default function App() {
         target={paymentModalTarget}
         alreadyPaidEntryIds={paidEntryIds}
         lang={lang}
-        canPostTelegram={Boolean(user && !isUsingOffline)}
+        canPostTelegram={true}
         onClose={() => setPaymentModalTarget(null)}
         onSubmitPayment={handleSubmitPayment}
         t={t}

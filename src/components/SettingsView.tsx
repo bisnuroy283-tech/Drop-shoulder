@@ -7,7 +7,6 @@ import {
   FileDown,
   FileUp,
   HardDriveDownload,
-  LogIn,
   LogOut,
   Moon,
   Printer,
@@ -59,7 +58,6 @@ interface SettingsViewProps {
   onLangChange: (lang: Language) => void;
   onThemeChange: (theme: ThemeMode) => void;
   onSignOut: () => void;
-  onSwitchToGoogle: () => void;
   onRestoreBackup: (data: OfflineWorkspaceData) => Promise<void>;
   t: TranslationStrings;
 }
@@ -77,7 +75,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onLangChange,
   onThemeChange,
   onSignOut,
-  onSwitchToGoogle,
   onRestoreBackup,
   t,
 }) => {
@@ -242,9 +239,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           ok: false,
           text:
             summary.lastError ||
-            (summary.lastErrorCode === 'NOT_SIGNED_IN'
-              ? t.telegramNeedGoogleSignIn
-              : summary.lastErrorCode === 'TELEGRAM_NOT_CONFIGURED'
+            (summary.lastErrorCode === 'TELEGRAM_NOT_CONFIGURED'
               ? t.telegramConfiguredMissing
               : lang === 'bn'
               ? 'পোস্ট পাঠানো যায়নি।'
@@ -574,12 +569,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             )}
 
-            {(offlineMode || !user) && (
-              <div className="text-[11px] font-medium pl-6 text-amber-800 dark:text-amber-300">
-                • {t.telegramNeedGoogleSignIn}
-              </div>
-            )}
-
             {tgPendingCount > 0 && (
               <div className="text-[11px] font-semibold pl-6">
                 •{' '}
@@ -644,26 +633,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           {offlineMode || !user ? (
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 p-4">
-              <div className="flex items-start gap-3 min-w-0">
-                <WifiOff className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
-                <div className="min-w-0">
-                  <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                    {t.offlineModeBadge}
-                  </div>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                    {t.offlineAccountNote}
-                  </p>
+            <div className="flex items-start gap-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 p-4">
+              <WifiOff className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="min-w-0">
+                <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  {lang === 'bn' ? 'লোকাল ডিভাইস স্টোরেজ' : 'Local Device Storage'}
                 </div>
+                <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                  {lang === 'bn'
+                    ? 'এই ডিভাইসে সরাসরি সব হিসাব, প্রোফাইল ও পেমেন্ট সেভ হচ্ছে — লগইন করার প্রয়োজন নেই।'
+                    : 'All sheets, profiles, and payments save directly on this device — no login required.'}
+                </p>
               </div>
-              <button
-                type="button"
-                onClick={onSwitchToGoogle}
-                className="min-h-[42px] px-4 rounded-xl bg-slate-900 dark:bg-orange-600 text-white text-xs font-semibold hover:bg-slate-800 dark:hover:bg-orange-500 inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <LogIn className="w-4 h-4" aria-hidden="true" />
-                <span>{t.switchToGoogleSync}</span>
-              </button>
             </div>
           ) : (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 p-4">

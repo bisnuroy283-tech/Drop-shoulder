@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Calendar, Download, FileDown, Plus, Trash2 } from 'lucide-react';
 import { usePdfViewer } from '../contexts/PdfViewerContext';
 import type { TranslationStrings } from '../i18n/translations';
@@ -41,6 +41,34 @@ export const SheetsTabView: React.FC<SheetsTabViewProps> = ({
   const [newDate, setNewDate] = useState(() => getTodayIsoDate());
   const [creating, setCreating] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const sheetsByDate = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        dateIso: string;
+        sheets: TallySheetDoc[];
+        totalBricks: number;
+        totalAmount: number;
+      }
+    >();
+    for (const s of sheets) {
+      const existing = map.get(s.sheetDate);
+      if (existing) {
+        existing.sheets.push(s);
+        existing.totalBricks = Math.round((existing.totalBricks + s.totalBricks) * 1000) / 1000;
+        existing.totalAmount = Math.round((existing.totalAmount + s.totalAmount) * 100) / 100;
+      } else {
+        map.set(s.sheetDate, {
+          dateIso: s.sheetDate,
+          sheets: [s],
+          totalBricks: s.totalBricks,
+          totalAmount: s.totalAmount,
+        });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.dateIso.localeCompare(a.dateIso));
+  }, [sheets]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -176,105 +204,135 @@ export const SheetsTabView: React.FC<SheetsTabViewProps> = ({
           {t.noSheetsYet}
         </div>
       ) : (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden">
-          {sheets.map((sheet) => {
-            const parts = formatSheetDateParts(sheet.sheetDate, lang);
-            const isActive = sheet.id === activeSheetId;
+        <div className="space-y-3">
+          {sheetsByDate.map((group) => {
+            const parts = formatSheetDateParts(group.dateIso, lang);
             return (
               <div
-                key={sheet.id}
-                className={`p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
-                  isActive
-                    ? 'bg-orange-50/50 dark:bg-orange-950/20'
-                    : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
-                }`}
+                key={group.dateIso}
+                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden"
               >
-                <button
-                  type="button"
-                  onClick={() => onSelectSheet(sheet.id)}
-                  className="text-left min-w-0 flex-1 space-y-1 cursor-pointer"
-                >
-                  <div className="flex items-center gap-2">
+                <div className="px-4 sm:px-5 py-3 bg-slate-50/90 dark:bg-slate-950/70 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
                     <Calendar className="w-4 h-4 text-orange-600 dark:text-orange-400 shrink-0" aria-hidden="true" />
-                    <span className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
-                      {sheet.title || parts.fullText}
+                    <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                      {parts.isoDate} · {parts.weekday}
+                    </span>
+                    <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+                      ({t.sheetsCount(group.sheets.length)})
                     </span>
                   </div>
-                  <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                    {parts.fullText} · {t.entriesCount(sheet.entryCount)} · {t.rateMeta(sheet.ratePerThousand)}
+                  <div className="font-mono tabular-nums text-xs sm:text-sm font-bold flex items-center gap-3 shrink-0">
+                    <span className="text-slate-700 dark:text-slate-300">
+                      {formatCleanNumber(group.totalBricks)} {t.bricksUnit}
+                    </span>
+                    <span className="text-emerald-700 dark:text-emerald-400">
+                      {formatCleanNumber(group.totalAmount)} {t.currencyShort}
+                    </span>
                   </div>
-                </button>
+                </div>
 
-                <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0">
-                  <div className="text-left sm:text-right font-mono tabular-nums">
-                    <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                      {formatCleanNumber(sheet.totalBricks)} {t.bricksUnit}
-                    </div>
-                    <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                      {formatCleanNumber(sheet.totalAmount)} {t.currencyUnit}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const sheetRows = toCalculatedEntries(
-                          allEntries.filter((e) => e.sheetId === sheet.id),
-                          sheet.ratePerThousand
-                        );
-                        void generateAndOpenPdf(() =>
-                          sheetRows.length > 0
-                            ? exportDailyTallyPdf({
-                                entries: sheetRows,
-                                sheetTitle: sheet.title || parts.fullText,
-                                sheetDate: sheet.sheetDate,
-                                ratePerThousand: sheet.ratePerThousand,
-                                lang,
-                              })
-                            : exportAllSheetsPdf([sheet], lang)
-                        );
-                      }}
-                      aria-label={t.downloadSheetPdf}
-                      title={t.downloadSheetPdf}
-                      className="min-h-[36px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>{t.exportPdf}</span>
-                    </button>
-
-                    {confirmDeleteId === sheet.id ? (
-                      <div className="inline-flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void onDeleteSheet(sheet.id);
-                            setConfirmDeleteId(null);
-                          }}
-                          className="min-h-[36px] px-2.5 rounded-lg bg-red-600 text-white text-xs font-semibold cursor-pointer"
-                        >
-                          {t.confirmDeleteSheet}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(null)}
-                          className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300 cursor-pointer"
-                        >
-                          {t.cancel}
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(sheet.id)}
-                        aria-label={t.deleteSheetAction}
-                        title={t.deleteSheetAction}
-                        className="w-10 h-10 rounded-xl text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center justify-center transition-colors cursor-pointer"
+                <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {group.sheets.map((sheet) => {
+                    const isActive = sheet.id === activeSheetId;
+                    return (
+                      <div
+                        key={sheet.id}
+                        className={`p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
+                          isActive
+                            ? 'bg-orange-50/50 dark:bg-orange-950/20'
+                            : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
+                        }`}
                       >
-                        <Trash2 className="w-4 h-4" aria-hidden="true" />
-                      </button>
-                    )}
-                  </div>
+                        <button
+                          type="button"
+                          onClick={() => onSelectSheet(sheet.id)}
+                          className="text-left min-w-0 flex-1 space-y-1 cursor-pointer"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                              {sheet.title || parts.fullText}
+                            </span>
+                          </div>
+                          <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                            {t.entriesCount(sheet.entryCount)} · {t.rateMeta(sheet.ratePerThousand)}
+                          </div>
+                        </button>
+
+                        <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0">
+                          <div className="text-left sm:text-right font-mono tabular-nums">
+                            <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                              {formatCleanNumber(sheet.totalBricks)} {t.bricksUnit}
+                            </div>
+                            <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                              {formatCleanNumber(sheet.totalAmount)} {t.currencyUnit}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const sheetRows = toCalculatedEntries(
+                                  allEntries.filter((e) => e.sheetId === sheet.id),
+                                  sheet.ratePerThousand
+                                );
+                                void generateAndOpenPdf(() =>
+                                  sheetRows.length > 0
+                                    ? exportDailyTallyPdf({
+                                        entries: sheetRows,
+                                        sheetTitle: sheet.title || parts.fullText,
+                                        sheetDate: sheet.sheetDate,
+                                        ratePerThousand: sheet.ratePerThousand,
+                                        lang,
+                                      })
+                                    : exportAllSheetsPdf([sheet], lang)
+                                );
+                              }}
+                              aria-label={t.downloadSheetPdf}
+                              title={t.downloadSheetPdf}
+                              className="min-h-[36px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>{t.exportPdf}</span>
+                            </button>
+
+                            {confirmDeleteId === sheet.id ? (
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void onDeleteSheet(sheet.id);
+                                    setConfirmDeleteId(null);
+                                  }}
+                                  className="min-h-[36px] px-2.5 rounded-lg bg-red-600 text-white text-xs font-semibold cursor-pointer"
+                                >
+                                  {t.confirmDeleteSheet}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300 cursor-pointer"
+                                >
+                                  {t.cancel}
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(sheet.id)}
+                                aria-label={t.deleteSheetAction}
+                                title={t.deleteSheetAction}
+                                className="w-10 h-10 rounded-xl text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center justify-center transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" aria-hidden="true" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             );

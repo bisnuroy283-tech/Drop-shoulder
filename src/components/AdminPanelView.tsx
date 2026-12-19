@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { FileDown, Search } from 'lucide-react';
+import { Calendar, FileDown, Search } from 'lucide-react';
 import type { TranslationStrings } from '../i18n/translations';
 import {
   subscribeAdminAllEntries,
@@ -19,6 +19,7 @@ import type {
 import {
   formatCleanNumber,
   formatMonthKeyLabel,
+  formatSheetDateParts,
   toCalculatedEntries,
 } from '../utils/ledger';
 import { exportAllSheetsPdf, exportDailyTallyPdf } from '../utils/pdfReport';
@@ -228,91 +229,125 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
         </div>
       </div>
 
-      {/* Sheets Table */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+      {/* Date-by-Date Divided Sheets */}
+      <div className="space-y-3">
         {filteredSheets.length === 0 ? (
-          <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center text-xs text-slate-500 dark:text-slate-400">
             {t.noSheetsYet}
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 text-xs font-semibold text-slate-600 dark:text-slate-400">
-                  <th className="py-3 pl-4 pr-2">{t.sheetDateLabel}</th>
-                  <th className="py-3 px-2">{t.sheetTitleLabel}</th>
-                  <th className="py-3 px-2 text-right">{t.colCount}</th>
-                  <th className="py-3 px-2 text-right">{t.colBricks}</th>
-                  <th className="py-3 px-2 text-right">{t.colAmount}</th>
-                  <th className="py-3 pl-2 pr-4 text-right">{t.exportPdf}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs sm:text-sm">
-                {filteredSheets.map((s) => (
-                  <tr
-                    key={s.id}
-                    onClick={() => {
-                      if (s.ownerId === (user?.uid || 'local-offline-user')) {
-                        onOpenLocalSheet(s.id);
-                      }
-                    }}
-                    className="hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer"
-                  >
-                    <td className="py-3 pl-4 pr-2 font-mono tabular-nums text-slate-600 dark:text-slate-400 whitespace-nowrap">
-                      {s.sheetDate}
-                    </td>
-                    <td className="py-3 px-2 font-semibold text-slate-900 dark:text-slate-100">
-                      <div>{s.title}</div>
-                      {effectiveUsers.length > 1 && (
-                        <div className="text-[11px] font-normal text-slate-400">
-                          {ownerLabelByUid.get(s.ownerId) || s.ownerId.slice(0, 8)}
-                        </div>
-                      )}
-                    </td>
-                    <td className="py-3 px-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
-                      {s.entryCount}
-                    </td>
-                    <td className="py-3 px-2 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
-                      {formatCleanNumber(s.totalBricks)}
-                    </td>
-                    <td className="py-3 px-2 text-right font-mono tabular-nums font-bold text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
-                      {formatCleanNumber(s.totalAmount)} {t.currencyShort}
-                    </td>
-                    <td className="py-3 pl-2 pr-4 text-right whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          const sEntries = toCalculatedEntries(
-                            effectiveEntries.filter((entry) => entry.sheetId === s.id),
-                            s.ratePerThousand
-                          );
-                          void generateAndOpenPdf(() =>
-                            sEntries.length > 0
-                              ? exportDailyTallyPdf({
-                                  entries: sEntries,
-                                  sheetTitle: s.title || s.sheetDate,
-                                  sheetDate: s.sheetDate,
-                                  ratePerThousand: s.ratePerThousand,
-                                  lang,
-                                })
-                              : exportAllSheetsPdf([s], lang)
-                          );
-                        }}
-                        disabled={isGenerating}
-                        aria-label={t.downloadSheetPdf}
-                        title={t.downloadSheetPdf}
-                        className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>{t.exportPdf}</span>
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          Array.from(
+            filteredSheets.reduce((map, s) => {
+              const existing = map.get(s.sheetDate) || {
+                dateIso: s.sheetDate,
+                sheets: [] as TallySheetDoc[],
+                totalBricks: 0,
+                totalAmount: 0,
+              };
+              existing.sheets.push(s);
+              existing.totalBricks = Math.round((existing.totalBricks + s.totalBricks) * 1000) / 1000;
+              existing.totalAmount = Math.round((existing.totalAmount + s.totalAmount) * 100) / 100;
+              map.set(s.sheetDate, existing);
+              return map;
+            }, new Map<string, { dateIso: string; sheets: TallySheetDoc[]; totalBricks: number; totalAmount: number }>())
+              .values()
+          )
+            .sort((a, b) => b.dateIso.localeCompare(a.dateIso))
+            .map((group) => {
+              const parts = formatSheetDateParts(group.dateIso, lang);
+              return (
+                <div
+                  key={group.dateIso}
+                  className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden"
+                >
+                  <div className="px-4 sm:px-5 py-3 bg-slate-50/90 dark:bg-slate-950/70 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Calendar className="w-4 h-4 text-orange-600 dark:text-orange-400 shrink-0" aria-hidden="true" />
+                      <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                        {parts.isoDate} · {parts.weekday}
+                      </span>
+                      <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+                        ({t.sheetsCount(group.sheets.length)})
+                      </span>
+                    </div>
+                    <div className="font-mono tabular-nums text-xs sm:text-sm font-bold flex items-center gap-3 shrink-0">
+                      <span className="text-slate-700 dark:text-slate-300">
+                        {formatCleanNumber(group.totalBricks)} {t.bricksUnit}
+                      </span>
+                      <span className="text-emerald-700 dark:text-emerald-400">
+                        {formatCleanNumber(group.totalAmount)} {t.currencyShort}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs sm:text-sm">
+                        {group.sheets.map((s) => (
+                          <tr
+                            key={s.id}
+                            onClick={() => {
+                              if (s.ownerId === (user?.uid || 'local-offline-user')) {
+                                onOpenLocalSheet(s.id);
+                              }
+                            }}
+                            className="hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer"
+                          >
+                            <td className="py-3 pl-4 pr-2 font-semibold text-slate-900 dark:text-slate-100">
+                              <div>{s.title}</div>
+                              {effectiveUsers.length > 1 && (
+                                <div className="text-[11px] font-normal text-slate-400">
+                                  {ownerLabelByUid.get(s.ownerId) || s.ownerId.slice(0, 8)}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-3 px-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                              {t.entriesCount(s.entryCount)}
+                            </td>
+                            <td className="py-3 px-2 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                              {formatCleanNumber(s.totalBricks)} {t.bricksUnit}
+                            </td>
+                            <td className="py-3 px-2 text-right font-mono tabular-nums font-bold text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                              {formatCleanNumber(s.totalAmount)} {t.currencyShort}
+                            </td>
+                            <td className="py-3 pl-2 pr-4 text-right whitespace-nowrap w-24">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  const sEntries = toCalculatedEntries(
+                                    effectiveEntries.filter((entry) => entry.sheetId === s.id),
+                                    s.ratePerThousand
+                                  );
+                                  void generateAndOpenPdf(() =>
+                                    sEntries.length > 0
+                                      ? exportDailyTallyPdf({
+                                          entries: sEntries,
+                                          sheetTitle: s.title || s.sheetDate,
+                                          sheetDate: s.sheetDate,
+                                          ratePerThousand: s.ratePerThousand,
+                                          lang,
+                                        })
+                                      : exportAllSheetsPdf([s], lang)
+                                  );
+                                }}
+                                disabled={isGenerating}
+                                aria-label={t.downloadSheetPdf}
+                                title={t.downloadSheetPdf}
+                                className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>{t.exportPdf}</span>
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              );
+            })
         )}
       </div>
     </div>

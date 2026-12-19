@@ -21,26 +21,18 @@ export async function sendTextBeeSms(
     };
   }
 
-  const currentUser = auth.currentUser;
-  if (!currentUser) {
-    return {
-      ok: false,
-      code: 'NOT_SIGNED_IN',
-      error:
-        lang === 'bn'
-          ? 'SMS পাঠাতে গুগল অ্যাকাউন্ট দিয়ে সাইন-ইন করুন।'
-          : 'Sign in with Google to send SMS.',
-    };
-  }
-
   try {
-    const idToken = await currentUser.getIdToken();
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    const currentUser = auth.currentUser;
+    if (currentUser) {
+      const idToken = await currentUser.getIdToken();
+      headers.Authorization = `Bearer ${idToken}`;
+    }
     const resp = await fetch('/api/send-sms', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${idToken}`,
-      },
+      headers,
       body: JSON.stringify({
         recipient: recipientPhone,
         message,

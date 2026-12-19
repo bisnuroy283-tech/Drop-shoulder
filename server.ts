@@ -405,16 +405,9 @@ async function createServer() {
   app.post('/api/telegram-test', async (req: Request, res: Response) => {
     try {
       const caller = await verifyFirebaseBearerToken(req.headers.authorization);
-      if (!caller) {
-        res.status(401).json({
-          ok: false,
-          code: 'UNAUTHORIZED',
-          error: 'Sign in with a verified Google account first.',
-        });
-        return;
-      }
+      const actorKey = caller ? `uid:${caller.uid}` : `ip:${req.ip || 'unknown'}`;
 
-      const botToken = (process.env.TELEGRAM_BOT_TOKEN || '8831456387:AAHV2tngJfIlC-n4SckN2nBqfC5VciY6KwA').trim();
+      const botToken = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
       const channelId = normalizeChannelId(process.env.TELEGRAM_CHANNEL_ID || '');
       if (!botToken || !channelId) {
         const missing = [
@@ -431,7 +424,7 @@ async function createServer() {
         return;
       }
 
-      const rateDecision = checkRateLimit(`uid:${caller.uid}`);
+      const rateDecision = checkRateLimit(actorKey);
       if (!rateDecision.allowed) {
         res.setHeader('Retry-After', String(rateDecision.retryAfterSec));
         res.status(429).json({
@@ -519,11 +512,14 @@ async function createServer() {
   app.post('/api/send-sms', async (req: Request, res: Response) => {
     try {
       const caller = await verifyFirebaseBearerToken(req.headers.authorization);
-      if (!caller) {
-        res.status(401).json({
+      const actorKey = caller ? `uid:${caller.uid}` : `ip:${req.ip || 'unknown'}`;
+      const smsRate = checkRateLimit(actorKey);
+      if (!smsRate.allowed) {
+        res.setHeader('Retry-After', String(smsRate.retryAfterSec));
+        res.status(429).json({
           ok: false,
-          code: 'UNAUTHORIZED',
-          error: 'Sign in with a verified Google account first.',
+          code: 'RATE_LIMITED',
+          error: `Rate limit exceeded. Retry in ${smsRate.retryAfterSec}s.`,
         });
         return;
       }
@@ -778,25 +774,6 @@ async function createServer() {
 
       try {
         const caller = await verifyFirebaseBearerToken(req.headers.authorization);
-        const configuredTestToken = (process.env.TELEGRAM_TEST_TOKEN || '').trim();
-        const providedTestToken = String(req.headers['x-telegram-test-token'] || '').trim();
-        const testTokenAuthorized =
-          Boolean(configuredTestToken) &&
-          providedTestToken.length === configuredTestToken.length &&
-          crypto.timingSafeEqual(
-            Buffer.from(providedTestToken),
-            Buffer.from(configuredTestToken)
-          );
-
-        if (!caller && !testTokenAuthorized) {
-          res.status(401).json({
-            ok: false,
-            code: 'UNAUTHORIZED',
-            error: 'Sign in with a verified Google account to send PDFs to Telegram.',
-          });
-          return;
-        }
-
         const botToken = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
         const channelId = normalizeChannelId(process.env.TELEGRAM_CHANNEL_ID || '');
 
@@ -977,25 +954,6 @@ async function createServer() {
 
       try {
         const caller = await verifyFirebaseBearerToken(req.headers.authorization);
-        const configuredTestToken = (process.env.TELEGRAM_TEST_TOKEN || '').trim();
-        const providedTestToken = String(req.headers['x-telegram-test-token'] || '').trim();
-        const testTokenAuthorized =
-          Boolean(configuredTestToken) &&
-          providedTestToken.length === configuredTestToken.length &&
-          crypto.timingSafeEqual(
-            Buffer.from(providedTestToken),
-            Buffer.from(configuredTestToken)
-          );
-
-        if (!caller && !testTokenAuthorized) {
-          res.status(401).json({
-            ok: false,
-            code: 'UNAUTHORIZED',
-            error: 'Sign in with a verified Google account to send photos to Telegram.',
-          });
-          return;
-        }
-
         const botToken = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
         const channelId = normalizeChannelId(process.env.TELEGRAM_CHANNEL_ID || '');
 

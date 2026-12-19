@@ -249,7 +249,7 @@ export function offlineAddEntry(
       ? recalcSheetTotals(s, entries, params.ratePerThousand)
       : s
   );
-  const next = { sheets, workers, entries };
+  const next = { ...current, sheets, workers, entries };
   saveOfflineWorkspace(next);
   return next;
 }
@@ -303,7 +303,7 @@ export function offlineUpdateEntry(
       ? recalcSheetTotals(s, entries, params.ratePerThousand)
       : s
   );
-  const next = { sheets, workers, entries };
+  const next = { ...current, sheets, workers, entries };
   saveOfflineWorkspace(next);
   return next;
 }
@@ -525,6 +525,33 @@ export function offlineDeletePayment(
   const next: OfflineWorkspaceData = {
     ...current,
     payments: (current.payments || []).filter((p) => p.id !== paymentId),
+  };
+  saveOfflineWorkspace(next);
+  return next;
+}
+
+export function offlineDeleteWorker(
+  current: OfflineWorkspaceData,
+  workerKey: string
+): OfflineWorkspaceData {
+  const cleanKey = normalizeWorkerKey(workerKey);
+  const nextEntries = current.entries.filter(
+    (e) => (e.workerKey || normalizeWorkerKey(e.name)) !== cleanKey
+  );
+  const nextPayments = (current.payments || []).filter(
+    (p) => (p.workerKey || normalizeWorkerKey(p.workerName)) !== cleanKey
+  );
+  const nextWorkers = current.workers.filter(
+    (w) => normalizeWorkerKey(w.workerKey || w.name) !== cleanKey
+  );
+  const nextSheets = current.sheets.map((s) =>
+    recalcSheetTotals(s, nextEntries, s.ratePerThousand)
+  );
+  const next: OfflineWorkspaceData = {
+    sheets: nextSheets,
+    workers: nextWorkers,
+    entries: nextEntries,
+    payments: nextPayments,
   };
   saveOfflineWorkspace(next);
   return next;

@@ -21,14 +21,16 @@ export const BrandMark: React.FC<BrandMarkProps> = ({
   if (imgFailed) {
     return (
       <div
-        className={`${dims} shrink-0 bg-slate-900 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center overflow-hidden`}
+        className={`${dims} shrink-0 bg-[#0b1120] border border-slate-200 dark:border-slate-700 flex items-center justify-center overflow-hidden`}
         aria-hidden="true"
       >
-        <svg viewBox="0 0 32 32" className="w-3/4 h-3/4">
-          <polygon points="14,5 18,5 20,17 12,17" fill="#e2e8f0" />
-          <rect x="6" y="19" width="9" height="4" rx="1" fill="#ea580c" />
-          <rect x="17" y="19" width="9" height="4" rx="1" fill="#f97316" />
-          <rect x="10" y="24" width="12" height="4" rx="1" fill="#c2410c" />
+        <svg viewBox="0 0 64 64" className="w-4/5 h-4/5">
+          <polygon points="32,12 52,22 32,32 12,22" fill="#f97316" />
+          <polygon points="12,24 31,33.5 31,43 12,33.5" fill="#ea580c" />
+          <polygon points="33,33.5 52,24 52,33.5 33,43" fill="#fb923c" />
+          <polygon points="12,36 22,41 22,50 12,45" fill="#c2410c" />
+          <polygon points="24,42 31,45.5 31,54.5 24,51" fill="#ea580c" />
+          <polygon points="33,45.5 52,36 52,45 33,54.5" fill="#fdba74" />
         </svg>
       </div>
     );
@@ -36,10 +38,10 @@ export const BrandMark: React.FC<BrandMarkProps> = ({
 
   return (
     <div
-      className={`${dims} shrink-0 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 overflow-hidden`}
+      className={`${dims} shrink-0 bg-[#0b1120] border border-slate-200 dark:border-slate-700 overflow-hidden`}
     >
       <img
-        src="/src/assets/images/brick_kiln_emblem_1797580322561.jpg"
+        src="/pwa-512x512.png"
         alt={alt}
         referrerPolicy="no-referrer"
         onError={() => setImgFailed(true)}
