@@ -32,6 +32,13 @@ import {
 } from '../utils/paymentNotifications';
 import { exportPaymentReceiptPdf } from '../utils/pdfReport';
 import { sendTextBeeSms } from '../services/textbeePublisher';
+import {
+  hasSmsBeenSentForId,
+  markSmsSentForId,
+  releaseSmsLock,
+  subscribeSmsSentRegistry,
+  tryAcquireSmsLock,
+} from '../utils/smsSentTracker';
 
 export interface PaymentModalTarget {
   workerKey: string;
@@ -105,13 +112,37 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     text: string;
   } | null>(null);
 
+  const [smsSentLocked, setSmsSentLocked] = useState(false);
+
+  useEffect(() => {
+    const syncLock = () => {
+      setSmsSentLocked(hasSmsBeenSentForId(savedReceipt?.payment.id));
+    };
+    syncLock();
+    return subscribeSmsSentRegistry(syncLock);
+  }, [savedReceipt?.payment.id]);
+
   const handleSendTextBeeSmsNow = async () => {
     if (!savedReceipt || !receiptPhone.trim()) return;
+    const lockId = savedReceipt.payment.id;
+    if (hasSmsBeenSentForId(lockId) || !tryAcquireSmsLock(lockId)) {
+      setSmsSentLocked(true);
+      setSmsStatusMessage({
+        ok: true,
+        text:
+          lang === 'bn'
+            ? 'এই পেমেন্টের SMS একবার পাঠানো হয়ে গেছে — দ্বিতীয়বার পাঠানো যাবে না।'
+            : 'SMS already sent once for this payment — cannot send again.',
+      });
+      return;
+    }
     setSendingSms(true);
     setSmsStatusMessage(null);
     try {
       const res = await sendTextBeeSms(receiptPhone.trim(), savedReceipt.receiptText, lang);
       if (res.ok) {
+        markSmsSentForId(lockId, receiptPhone.trim());
+        setSmsSentLocked(true);
         setSmsStatusMessage({ ok: true, text: t.textBeeSmsSentSuccess });
       } else {
         setSmsStatusMessage({
@@ -125,6 +156,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         text: err instanceof Error ? err.message : 'Error',
       });
     } finally {
+      releaseSmsLock(lockId);
       setSendingSms(false);
     }
   };
@@ -336,11 +368,19 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       setSavedReceipt({ payment, receiptText, remainingDue, workItems });
       setReceiptPhone(payment.workerPhone);
 
-      if (sendTextBeeSmsChecked && payment.workerPhone.trim()) {
+      if (
+        sendTextBeeSmsChecked &&
+        payment.workerPhone.trim() &&
+        tryAcquireSmsLock(payment.id)
+      ) {
         setSendingSms(true);
         setSmsStatusMessage(null);
         void sendTextBeeSms(payment.workerPhone.trim(), receiptText, lang)
           .then((res) => {
+            if (res.ok) {
+              markSmsSentForId(payment.id, payment.workerPhone.trim());
+              setSmsSentLocked(true);
+            }
             setSmsStatusMessage({
               ok: res.ok,
               text: res.ok
@@ -355,6 +395,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             });
           })
           .finally(() => {
+            releaseSmsLock(payment.id);
             setSendingSms(false);
           });
       }
@@ -481,12 +522,31 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                   <button
                     type="button"
                     onClick={() => void handleSendTextBeeSmsNow()}
-                    disabled={sendingSms || !receiptPhone.trim()}
-                    className="w-full min-h-[46px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shadow-xs transition-colors cursor-pointer"
+                    disabled={sendingSms || smsSentLocked || !receiptPhone.trim()}
+                    title={
+                      smsSentLocked
+                        ? lang === 'bn'
+                          ? 'একবার SMS পাঠানো হয়েছে — দ্বিতীয়বার পাঠানো যাবে না'
+                          : 'SMS already sent once — cannot send again'
+                        : undefined
+                    }
+                    className={`w-full min-h-[46px] px-4 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shadow-xs transition-colors ${
+                      smsSentLocked
+                        ? 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-300 dark:border-slate-700 cursor-not-allowed'
+                        : 'bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white cursor-pointer'
+                    }`}
                   >
-                    <MessageSquare className="w-4.5 h-4.5 shrink-0" aria-hidden="true" />
+                    {smsSentLocked ? (
+                      <Check className="w-4.5 h-4.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                    ) : (
+                      <MessageSquare className="w-4.5 h-4.5 shrink-0" aria-hidden="true" />
+                    )}
                     <span>
-                      {sendingSms
+                      {smsSentLocked
+                        ? lang === 'bn'
+                          ? 'একবার SMS পাঠানো হয়েছে'
+                          : 'SMS Sent (Locked)'
+                        : sendingSms
                         ? lang === 'bn'
                           ? 'SMS পাঠানো হচ্ছে...'
                           : 'Sending SMS...'

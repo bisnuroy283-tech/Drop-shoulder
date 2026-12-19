@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bell,
   Calendar,
+  Check,
   MessageSquare,
   Trash2,
   X,
@@ -11,6 +12,14 @@ import type { AppNotificationItem, Language } from '../types/ledger';
 import { formatCleanNumber, formatSheetDateParts } from '../utils/ledger';
 import { formatPaymentMethodLabel } from '../utils/paymentNotifications';
 import { sendTextBeeSms } from '../services/textbeePublisher';
+import {
+  getSentSmsIdSet,
+  hasSmsBeenSentForId,
+  markSmsSentForId,
+  releaseSmsLock,
+  subscribeSmsSentRegistry,
+  tryAcquireSmsLock,
+} from '../utils/smsSentTracker';
 
 interface NotificationDrawerProps {
   open: boolean;
@@ -34,9 +43,14 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
   t,
 }) => {
   const [sendingId, setSendingId] = useState<string | null>(null);
+  const [sentIds, setSentIds] = useState<Set<string>>(() => getSentSmsIdSet());
   const [feedbackById, setFeedbackById] = useState<
     Record<string, { ok: boolean; text: string }>
   >({});
+
+  useEffect(() => {
+    return subscribeSmsSentRegistry(() => setSentIds(getSentSmsIdSet()));
+  }, []);
   const [perm, setPerm] = useState<NotificationPermission>(() =>
     typeof window !== 'undefined' && 'Notification' in window
       ? Notification.permission
@@ -82,7 +96,11 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
   };
 
   const handleDirectSms = async (item: AppNotificationItem) => {
-    if (!item.workerPhone.trim() || sendingId === item.id) return;
+    if (!item.workerPhone.trim()) return;
+    if (hasSmsBeenSentForId(item.id) || !tryAcquireSmsLock(item.id)) {
+      setSentIds(getSentSmsIdSet());
+      return;
+    }
     setSendingId(item.id);
     setFeedbackById((prev) => {
       const next = { ...prev };
@@ -91,6 +109,10 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
     });
     try {
       const res = await sendTextBeeSms(item.workerPhone.trim(), item.smsText, lang);
+      if (res.ok) {
+        markSmsSentForId(item.id, item.workerPhone.trim());
+        setSentIds(getSentSmsIdSet());
+      }
       setFeedbackById((prev) => ({
         ...prev,
         [item.id]: {
@@ -109,6 +131,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
         },
       }));
     } finally {
+      releaseSmsLock(item.id);
       setSendingId(null);
     }
   };
@@ -235,21 +258,49 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
                           </div>
 
                           <div className="flex flex-wrap items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => void handleDirectSms(item)}
-                              disabled={sendingId === item.id || !item.workerPhone.trim()}
-                              className="min-h-[36px] px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                            >
-                              <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
-                              <span>
-                                {sendingId === item.id
-                                  ? lang === 'bn'
-                                    ? 'পাঠানো হচ্ছে...'
-                                    : 'Sending...'
-                                  : t.sendFreeSmsButton}
-                              </span>
-                            </button>
+                            {(() => {
+                              const alreadySent = sentIds.has(item.id);
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDirectSms(item)}
+                                  disabled={
+                                    alreadySent ||
+                                    sendingId === item.id ||
+                                    !item.workerPhone.trim()
+                                  }
+                                  title={
+                                    alreadySent
+                                      ? lang === 'bn'
+                                        ? 'একবার SMS পাঠানো হয়েছে — দ্বিতীয়বার পাঠানো যাবে না'
+                                        : 'SMS already sent once — locked'
+                                      : undefined
+                                  }
+                                  className={`min-h-[36px] px-3.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 ${
+                                    alreadySent
+                                      ? 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-300 dark:border-slate-700 cursor-not-allowed'
+                                      : 'bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white cursor-pointer'
+                                  }`}
+                                >
+                                  {alreadySent ? (
+                                    <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                                  ) : (
+                                    <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
+                                  )}
+                                  <span>
+                                    {alreadySent
+                                      ? lang === 'bn'
+                                        ? 'একবার পাঠানো হয়েছে'
+                                        : 'Sent Once'
+                                      : sendingId === item.id
+                                      ? lang === 'bn'
+                                        ? 'পাঠানো হচ্ছে...'
+                                        : 'Sending...'
+                                      : t.sendFreeSmsButton}
+                                  </span>
+                                </button>
+                              );
+                            })()}
                             {fb && (
                               <span
                                 className={`text-[11px] font-semibold ${

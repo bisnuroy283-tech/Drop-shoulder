@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Calendar,
@@ -40,6 +40,14 @@ import {
 } from '../utils/paymentNotifications';
 import { getPaidEntryIdsForPayment } from '../utils/paidEntriesTracker';
 import { sendTextBeeSms } from '../services/textbeePublisher';
+import {
+  getSentSmsIdSet,
+  hasSmsBeenSentForId,
+  markSmsSentForId,
+  releaseSmsLock,
+  subscribeSmsSentRegistry,
+  tryAcquireSmsLock,
+} from '../utils/smsSentTracker';
 import {
   exportPaymentReceiptPdf,
   exportWorkerProfilePdf,
@@ -213,9 +221,14 @@ export const WorkerProfileView: React.FC<WorkerProfileViewProps> = ({
   );
   const remainingDue = Math.round((lifetimeEarned - lifetimePaid) * 100) / 100;
   const [smsSendingId, setSmsSendingId] = useState<string | null>(null);
+  const [sentSmsIds, setSentSmsIds] = useState<Set<string>>(() => getSentSmsIdSet());
   const [smsFeedbackById, setSmsFeedbackById] = useState<
     Record<string, { ok: boolean; text: string }>
   >({});
+
+  useEffect(() => {
+    return subscribeSmsSentRegistry(() => setSentSmsIds(getSentSmsIdSet()));
+  }, []);
   const sheetTitleById = useMemo(() => {
     const map: Record<string, string> = {};
     for (const s of sheets) {
@@ -935,51 +948,107 @@ export const WorkerProfileView: React.FC<WorkerProfileViewProps> = ({
                                 <span>{t.downloadReceiptPdf}</span>
                               </button>
 
-                              <button
-                                type="button"
-                                disabled={smsSendingId === p.id || !targetPhone.trim()}
-                                onClick={async () => {
-                                  if (!targetPhone.trim() || smsSendingId === p.id) return;
-                                  setSmsSendingId(p.id);
-                                  setSmsFeedbackById((prev) => {
-                                    const next = { ...prev };
-                                    delete next[p.id];
-                                    return next;
-                                  });
-                                  try {
-                                    const res = await sendTextBeeSms(targetPhone.trim(), receiptMsg, lang);
-                                    setSmsFeedbackById((prev) => ({
-                                      ...prev,
-                                      [p.id]: {
-                                        ok: res.ok,
-                                        text: res.ok
-                                          ? t.textBeeSmsSentSuccess
-                                          : res.error || (lang === 'bn' ? 'SMS পাঠানো যায়নি।' : 'Failed to send SMS.'),
-                                      },
-                                    }));
-                                  } catch (err) {
-                                    setSmsFeedbackById((prev) => ({
-                                      ...prev,
-                                      [p.id]: {
-                                        ok: false,
-                                        text: err instanceof Error ? err.message : 'SMS error',
-                                      },
-                                    }));
-                                  } finally {
-                                    setSmsSendingId(null);
-                                  }
-                                }}
-                                className="min-h-[34px] px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                              >
-                                <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
-                                <span>
-                                  {smsSendingId === p.id
-                                    ? lang === 'bn'
-                                      ? 'পাঠানো হচ্ছে...'
-                                      : 'Sending...'
-                                    : t.sendFreeSmsButton}
-                                </span>
-                              </button>
+                              {(() => {
+                                const smsAlreadySent = sentSmsIds.has(p.id);
+                                return (
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      smsAlreadySent ||
+                                      smsSendingId === p.id ||
+                                      !targetPhone.trim()
+                                    }
+                                    title={
+                                      smsAlreadySent
+                                        ? lang === 'bn'
+                                          ? 'একবার SMS পাঠানো হয়েছে — দ্বিতীয়বার পাঠানো যাবে না'
+                                          : 'SMS already sent once — locked'
+                                        : undefined
+                                    }
+                                    onClick={async () => {
+                                      if (!targetPhone.trim()) return;
+                                      if (
+                                        hasSmsBeenSentForId(p.id) ||
+                                        !tryAcquireSmsLock(p.id)
+                                      ) {
+                                        setSentSmsIds(getSentSmsIdSet());
+                                        return;
+                                      }
+                                      setSmsSendingId(p.id);
+                                      setSmsFeedbackById((prev) => {
+                                        const next = { ...prev };
+                                        delete next[p.id];
+                                        return next;
+                                      });
+                                      try {
+                                        const res = await sendTextBeeSms(
+                                          targetPhone.trim(),
+                                          receiptMsg,
+                                          lang
+                                        );
+                                        if (res.ok) {
+                                          markSmsSentForId(p.id, targetPhone.trim());
+                                          setSentSmsIds(getSentSmsIdSet());
+                                        }
+                                        setSmsFeedbackById((prev) => ({
+                                          ...prev,
+                                          [p.id]: {
+                                            ok: res.ok,
+                                            text: res.ok
+                                              ? t.textBeeSmsSentSuccess
+                                              : res.error ||
+                                                (lang === 'bn'
+                                                  ? 'SMS পাঠানো যায়নি।'
+                                                  : 'Failed to send SMS.'),
+                                          },
+                                        }));
+                                      } catch (err) {
+                                        setSmsFeedbackById((prev) => ({
+                                          ...prev,
+                                          [p.id]: {
+                                            ok: false,
+                                            text:
+                                              err instanceof Error
+                                                ? err.message
+                                                : 'SMS error',
+                                          },
+                                        }));
+                                      } finally {
+                                        releaseSmsLock(p.id);
+                                        setSmsSendingId(null);
+                                      }
+                                    }}
+                                    className={`min-h-[34px] px-3 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 ${
+                                      smsAlreadySent
+                                        ? 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-300 dark:border-slate-700 cursor-not-allowed'
+                                        : 'bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white cursor-pointer'
+                                    }`}
+                                  >
+                                    {smsAlreadySent ? (
+                                      <Check
+                                        className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400"
+                                        aria-hidden="true"
+                                      />
+                                    ) : (
+                                      <MessageSquare
+                                        className="w-3.5 h-3.5"
+                                        aria-hidden="true"
+                                      />
+                                    )}
+                                    <span>
+                                      {smsAlreadySent
+                                        ? lang === 'bn'
+                                          ? 'একবার পাঠানো হয়েছে'
+                                          : 'Sent Once'
+                                        : smsSendingId === p.id
+                                        ? lang === 'bn'
+                                          ? 'পাঠানো হচ্ছে...'
+                                          : 'Sending...'
+                                        : t.sendFreeSmsButton}
+                                    </span>
+                                  </button>
+                                );
+                              })()}
 
                               <button
                                 type="button"
