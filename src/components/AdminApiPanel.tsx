@@ -1,6 +1,8 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Eye,
   EyeOff,
   Globe,
@@ -45,27 +47,36 @@ interface AdminApiPanelProps {
   onConfigUpdated?: () => void;
 }
 
-const KEY_METADATA: {
+interface KeyMetaItem {
   key: string;
   directKey?: DirectApiKeyName;
+  optional?: boolean;
   labelBn: string;
   labelEn: string;
+  hintBn: string;
+  hintEn: string;
   placeholderBn: string;
   placeholderEn: string;
-}[] = [
+}
+
+const KEY_METADATA: KeyMetaItem[] = [
   {
     key: 'TELEGRAM_BOT_TOKEN',
     directKey: 'TELEGRAM_BOT_TOKEN',
     labelBn: 'টেলিগ্রাম বট টোকেন (Bot Token)',
     labelEn: 'Telegram Bot Token',
-    placeholderBn: 'BotFather থেকে পাওয়া টোকেন লিখুন',
-    placeholderEn: 'Paste token from BotFather',
+    hintBn: 'BotFather থেকে পাওয়া পুরো টোকেনটি এখানে পেস্ট করে সেভ করুন।',
+    hintEn: 'Paste the full token from BotFather and click Save.',
+    placeholderBn: 'যেমন: 123456789:ABCdef...',
+    placeholderEn: 'e.g. 123456789:ABCdef...',
   },
   {
     key: 'TELEGRAM_CHANNEL_ID',
     directKey: 'TELEGRAM_CHANNEL_ID',
     labelBn: 'টেলিগ্রাম চ্যানেল আইডি (Channel ID)',
     labelEn: 'Telegram Channel ID',
+    hintBn: 'আপনার চ্যানেলের @username অথবা -100... আইডি দিয়ে সেভ করুন।',
+    hintEn: 'Enter your channel @username or -100... numeric ID.',
     placeholderBn: '@channel_username অথবা -100...',
     placeholderEn: '@channel_username or -100...',
   },
@@ -74,6 +85,8 @@ const KEY_METADATA: {
     directKey: 'TEXTBEE_API_KEY',
     labelBn: 'এসএমএস API Key (TextBee)',
     labelEn: 'TextBee SMS API Key',
+    hintBn: 'TextBee ড্যাশবোর্ড থেকে পাওয়া API Key এখানে বসিয়ে সেভ করুন।',
+    hintEn: 'Paste your API Key from the TextBee dashboard.',
     placeholderBn: 'TextBee ড্যাশবোর্ডের API Key দিন',
     placeholderEn: 'Paste TextBee API Key',
   },
@@ -82,24 +95,35 @@ const KEY_METADATA: {
     directKey: 'TEXTBEE_DEVICE_ID',
     labelBn: 'এসএমএস Device ID (TextBee)',
     labelEn: 'TextBee Device ID',
+    hintBn: 'TextBee অ্যাপ যুক্ত ফোনের Device ID বসিয়ে সেভ করুন।',
+    hintEn: 'Paste the Device ID of your connected TextBee phone.',
     placeholderBn: 'TextBee ফোনের Device ID দিন',
     placeholderEn: 'Paste TextBee Device ID',
   },
   {
     key: 'TELEGRAM_TEST_TOKEN',
+    optional: true,
     labelBn: 'টেলিগ্রাম টেস্ট টোকেন (ঐচ্ছিক)',
     labelEn: 'Telegram Test Token (Optional)',
-    placeholderBn: 'টেস্ট হেডার টোকেন দিন (প্রয়োজন হলে)',
+    hintBn: 'সার্ভার টেস্টের জন্য প্রয়োজন হলে দিন।',
+    hintEn: 'Optional header token for server test requests.',
+    placeholderBn: 'টেস্ট হেডার টোকেন দিন (ঐচ্ছিক)',
     placeholderEn: 'Optional test header token',
   },
   {
     key: 'GEMINI_API_KEY',
+    optional: true,
     labelBn: 'জেমিনি API Key (ঐচ্ছিক)',
     labelEn: 'Gemini API Key (Optional)',
-    placeholderBn: 'Gemini API Key দিন (প্রয়োজন হলে)',
+    hintBn: 'AI ফিচারের জন্য প্রয়োজন হলে দিন।',
+    hintEn: 'Optional key for Gemini API features.',
+    placeholderBn: 'Gemini API Key দিন (ঐচ্ছিক)',
     placeholderEn: 'Optional Gemini API Key',
   },
 ];
+
+const REQUIRED_KEYS = KEY_METADATA.filter((m) => !m.optional);
+const BN_NUMS = ['১', '২', '৩', '৪', '৫', '৬'];
 
 export const AdminApiPanel: React.FC<AdminApiPanelProps> = ({
   lang,
@@ -116,11 +140,15 @@ export const AdminApiPanel: React.FC<AdminApiPanelProps> = ({
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [keyStatuses, setKeyStatuses] = useState<Record<string, AdminKeyStatus>>({});
-  const [draftValues, setDraftValues] = useState<Record<string, string>>({});
   const [visibleFields, setVisibleFields] = useState<Record<string, boolean>>({});
-  const [saving, setSaving] = useState(false);
+  const [savingKey, setSavingKey] = useState<string | null>(null);
   const [testingTg, setTestingTg] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const [activeStepIdx, setActiveStepIdx] = useState(0);
+  const [showAllAtOnce, setShowAllAtOnce] = useState(false);
+  const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const passcodeInputRef = useRef<HTMLInputElement | null>(null);
 
   const isNativeApk = isCapacitorNativeOrigin();
   const [serverUrlInput, setServerUrlInput] = useState(() => getSavedApiBaseUrl());
@@ -130,8 +158,7 @@ export const AdminApiPanel: React.FC<AdminApiPanelProps> = ({
   const [serverUrlMsg, setServerUrlMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const isDirectActive =
-    runMode === 'direct' ||
-    (runMode === 'auto' && serverReachable === false);
+    runMode === 'direct' || (runMode === 'auto' && serverReachable === false);
 
   const buildDirectStatuses = useCallback((): Record<string, AdminKeyStatus> => {
     const localKeys = getDirectApiKeys();
@@ -179,7 +206,13 @@ export const AdminApiPanel: React.FC<AdminApiPanelProps> = ({
       map[item.key] = item;
     }
     setKeyStatuses(map);
+    return map;
   }, []);
+
+  const pickFirstMissingStep = (statusMap: Record<string, AdminKeyStatus>) => {
+    const idx = REQUIRED_KEYS.findIndex((m) => !statusMap[m.key]?.configured);
+    return idx >= 0 ? idx : 0;
+  };
 
   const loadConfigStatuses = useCallback(
     async (token: string) => {
@@ -196,11 +229,18 @@ export const AdminApiPanel: React.FC<AdminApiPanelProps> = ({
         keys?: AdminKeyStatus[];
       } | null;
       if (data?.ok && Array.isArray(data.keys)) {
-        applyStatuses(data.keys);
+        const map = applyStatuses(data.keys);
+        setActiveStepIdx(pickFirstMissingStep(map));
       }
     },
     [applyStatuses]
   );
+
+  const requiredCompletedCount = useMemo(
+    () => REQUIRED_KEYS.filter((m) => keyStatuses[m.key]?.configured).length,
+    [keyStatuses]
+  );
+  const allRequiredComplete = requiredCompletedCount === REQUIRED_KEYS.length;
 
   const handleChangeRunMode = (nextMode: ApiRunMode) => {
     setApiRunMode(nextMode);
@@ -248,13 +288,12 @@ export const AdminApiPanel: React.FC<AdminApiPanelProps> = ({
 
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmed = passcode.trim();
+    const trimmed = (passcodeInputRef.current?.value ?? passcode).trim();
     if (!trimmed || authLoading) return;
     setAuthLoading(true);
     setAuthError(null);
     setFeedback(null);
 
-    // Direct (Serverless / In-App) unlock path
     if (isDirectActive) {
       try {
         if (trimmed.length < 4) {
@@ -270,7 +309,10 @@ export const AdminApiPanel: React.FC<AdminApiPanelProps> = ({
           setNeedsSetup(false);
           setUnlockedMode('direct');
           setPasscode('');
-          setKeyStatuses(buildDirectStatuses());
+          if (passcodeInputRef.current) passcodeInputRef.current.value = '';
+          const map = buildDirectStatuses();
+          setKeyStatuses(map);
+          setActiveStepIdx(pickFirstMissingStep(map));
           return;
         }
         const ok = await verifyLocalAdminPasscode(trimmed);
@@ -284,14 +326,16 @@ export const AdminApiPanel: React.FC<AdminApiPanelProps> = ({
         }
         setUnlockedMode('direct');
         setPasscode('');
-        setKeyStatuses(buildDirectStatuses());
+        if (passcodeInputRef.current) passcodeInputRef.current.value = '';
+        const map = buildDirectStatuses();
+        setKeyStatuses(map);
+        setActiveStepIdx(pickFirstMissingStep(map));
       } finally {
         setAuthLoading(false);
       }
       return;
     }
 
-    // Backend server unlock path
     try {
       const endpoint = needsSetup ? '/api/admin/setup' : '/api/admin/login';
       const resp = await fetch(resolveApiUrl(endpoint), {
@@ -323,14 +367,15 @@ export const AdminApiPanel: React.FC<AdminApiPanelProps> = ({
       setUnlockedMode('server');
       setNeedsSetup(false);
       setPasscode('');
+      if (passcodeInputRef.current) passcodeInputRef.current.value = '';
       await loadConfigStatuses(data.token);
     } catch {
       setServerReachable(false);
       setNeedsSetup(!hasLocalAdminPasscode());
       setAuthError(
         lang === 'bn'
-          ? 'সার্ভার পাওয়া যায়নি — এখন "সরাসরি অ্যাপ" মোডে আবার আনলক করুন (সার্ভার ছাড়াই চলবে)।'
-          : 'Server unreachable — switched to Direct in-app mode. Unlock again to manage keys locally.'
+          ? 'সার্ভার পাওয়া যায়নি — এখন "সরাসরি অ্যাপ" মোডে আবার আনলক করুন।'
+          : 'Server unreachable — switched to Direct in-app mode. Unlock again.'
       );
     } finally {
       setAuthLoading(false);
@@ -341,7 +386,6 @@ export const AdminApiPanel: React.FC<AdminApiPanelProps> = ({
     const token = adminToken;
     setAdminToken(null);
     setUnlockedMode(null);
-    setDraftValues({});
     setVisibleFields({});
     setFeedback(null);
     if (token) {
@@ -356,74 +400,86 @@ export const AdminApiPanel: React.FC<AdminApiPanelProps> = ({
     }
   };
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!unlockedMode || saving) return;
+  const readLiveInputValue = (keyName: string): string => {
+    return (inputRefs.current[keyName]?.value ?? '').trim();
+  };
 
-    const updates: Record<string, string> = {};
-    for (const meta of KEY_METADATA) {
-      const val = (draftValues[meta.key] || '').trim();
-      if (val) updates[meta.key] = val;
+  const clearInputElement = (keyName: string) => {
+    const el = inputRefs.current[keyName];
+    if (el) el.value = '';
+  };
+
+  const advanceAfterSave = (savedKeyName: string, nextMap: Record<string, AdminKeyStatus>) => {
+    const nextIncomplete = REQUIRED_KEYS.findIndex(
+      (m) => m.key !== savedKeyName && !nextMap[m.key]?.configured
+    );
+    if (nextIncomplete >= 0) {
+      setActiveStepIdx(nextIncomplete);
     }
+  };
 
-    if (Object.keys(updates).length === 0) {
+  const handleSaveSingleKey = async (meta: KeyMetaItem) => {
+    if (!unlockedMode || savingKey) return;
+    const rawVal = readLiveInputValue(meta.key);
+    if (!rawVal) {
       setFeedback({
         ok: false,
         text:
           lang === 'bn'
-            ? 'সেভ করার জন্য অন্তত একটি ঘরে API মান লিখুন।'
-            : 'Enter at least one API value to save.',
+            ? `"${meta.labelBn}" ঘরে API মান লিখে বা পেস্ট করে সেভ করুন।`
+            : `Please enter or paste a value for "${meta.labelEn}".`,
       });
+      inputRefs.current[meta.key]?.focus();
       return;
     }
 
-    // Save locally in Direct (Serverless) mode
-    if (unlockedMode === 'direct') {
-      const directUpdates: DirectApiKeysMap = {};
-      let savedCount = 0;
-      for (const meta of KEY_METADATA) {
-        if (meta.directKey && updates[meta.key]) {
-          directUpdates[meta.directKey] = updates[meta.key];
-          savedCount++;
+    setSavingKey(meta.key);
+    setFeedback(null);
+
+    try {
+      if (unlockedMode === 'direct') {
+        if (!meta.directKey) {
+          setFeedback({
+            ok: false,
+            text:
+              lang === 'bn'
+                ? 'এই ঐচ্ছিক মানটি শুধু সার্ভার মোডে লাগে।'
+                : 'This optional key is only needed in server mode.',
+          });
+          return;
         }
-      }
-      if (savedCount === 0) {
+        const updatePayload: DirectApiKeysMap = { [meta.directKey]: rawVal };
+        setDirectApiKeys(updatePayload);
+        const nextMap = buildDirectStatuses();
+        setKeyStatuses(nextMap);
+        clearInputElement(meta.key);
+
+        const doneNow = REQUIRED_KEYS.filter((m) => nextMap[m.key]?.configured).length;
+        const isAllDone = doneNow === REQUIRED_KEYS.length;
+
         setFeedback({
-          ok: false,
-          text:
-            lang === 'bn'
-              ? 'সরাসরি অ্যাপ মোডে Telegram ও TextBee ঘরের মান সেভ করা যায়।'
-              : 'In Direct mode, Telegram and TextBee keys are saved on this device.',
+          ok: true,
+          text: isAllDone
+            ? lang === 'bn'
+              ? `কমপ্লিট! সব ${REQUIRED_KEYS.length}টি API সফলভাবে সেভ হয়েছে এবং এখনই চালু আছে।`
+              : `Complete! All ${REQUIRED_KEYS.length} API keys are saved and active.`
+            : lang === 'bn'
+            ? `"${meta.labelBn}" সেভ হয়েছে (${doneNow}/${REQUIRED_KEYS.length} সম্পন্ন)। এবার পরের API দিন।`
+            : `Saved "${meta.labelEn}" (${doneNow}/${REQUIRED_KEYS.length} done). Enter the next key.`,
         });
+        advanceAfterSave(meta.key, nextMap);
+        onConfigUpdated?.();
         return;
       }
-      setDirectApiKeys(directUpdates);
-      setKeyStatuses(buildDirectStatuses());
-      setDraftValues({});
-      setVisibleFields({});
-      setFeedback({
-        ok: true,
-        text:
-          lang === 'bn'
-            ? `সফল! ${savedCount}টি API এই ডিভাইসে সেভ হয়েছে — আলাদা সার্ভার ছাড়াই এখন চালু আছে।`
-            : `Saved ${savedCount} API key(s) directly on this device — ready without any external server!`,
-      });
-      onConfigUpdated?.();
-      return;
-    }
 
-    // Save on backend server
-    if (!adminToken) return;
-    setSaving(true);
-    setFeedback(null);
-    try {
+      if (!adminToken) return;
       const resp = await fetch(resolveApiUrl('/api/admin/config'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${adminToken}`,
         },
-        body: JSON.stringify({ updates }),
+        body: JSON.stringify({ updates: { [meta.key]: rawVal } }),
       });
 
       if (resp.status === 401) {
@@ -440,62 +496,66 @@ export const AdminApiPanel: React.FC<AdminApiPanelProps> = ({
       const data = (await resp.json().catch(() => null)) as {
         ok?: boolean;
         keys?: AdminKeyStatus[];
-        updatedKeys?: string[];
         error?: string;
       } | null;
 
-      if (!resp.ok || !data?.ok) {
+      if (!resp.ok || !data?.ok || !Array.isArray(data.keys)) {
         setFeedback({
           ok: false,
           text:
             data?.error ||
-            (lang === 'bn' ? 'API সেভ করা যায়নি।' : 'Failed to save API keys.'),
+            (lang === 'bn' ? 'API সেভ করা যায়নি।' : 'Failed to save API key.'),
         });
         return;
       }
 
-      // Also mirror Telegram/TextBee keys locally only when user explicitly uses Direct fallback later
-      if (Array.isArray(data.keys)) applyStatuses(data.keys);
-      setDraftValues({});
-      setVisibleFields({});
+      const nextMap = applyStatuses(data.keys);
+      clearInputElement(meta.key);
+      const doneNow = REQUIRED_KEYS.filter((m) => nextMap[m.key]?.configured).length;
+      const isAllDone = doneNow === REQUIRED_KEYS.length;
+
       setFeedback({
         ok: true,
-        text:
-          lang === 'bn'
-            ? `সফলভাবে ${data.updatedKeys?.length || Object.keys(updates).length}টি API সেভ হয়েছে এবং এখনই চালু আছে!`
-            : `Saved ${data.updatedKeys?.length || Object.keys(updates).length} API key(s) and activated immediately!`,
+        text: isAllDone
+          ? lang === 'bn'
+            ? `কমপ্লিট! সব ${REQUIRED_KEYS.length}টি API সফলভাবে সেভ হয়েছে এবং চালু আছে।`
+            : `Complete! All ${REQUIRED_KEYS.length} API keys are saved and active.`
+          : lang === 'bn'
+          ? `"${meta.labelBn}" সেভ হয়েছে (${doneNow}/${REQUIRED_KEYS.length} সম্পন্ন)। এবার পরের API দিন।`
+          : `Saved "${meta.labelEn}" (${doneNow}/${REQUIRED_KEYS.length} done). Enter the next key.`,
       });
+      advanceAfterSave(meta.key, nextMap);
       onConfigUpdated?.();
     } catch {
       setFeedback({
         ok: false,
         text:
-          lang === 'bn' ? 'সার্ভারে সেভ করতে সমস্যা হয়েছে।' : 'Network error while saving.',
+          lang === 'bn' ? 'সেভ করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।' : 'Network error while saving.',
       });
     } finally {
-      setSaving(false);
+      setSavingKey(null);
     }
   };
 
   const handleClearKey = async (keyName: string) => {
-    if (!unlockedMode || saving) return;
-
-    if (unlockedMode === 'direct') {
-      setDirectApiKeys({}, [keyName]);
-      setKeyStatuses(buildDirectStatuses());
-      setFeedback({
-        ok: true,
-        text:
-          lang === 'bn' ? `${keyName} মুছে ফেলা হয়েছে।` : `Cleared ${keyName}.`,
-      });
-      onConfigUpdated?.();
-      return;
-    }
-
-    if (!adminToken) return;
-    setSaving(true);
+    if (!unlockedMode || savingKey) return;
+    setSavingKey(keyName);
     setFeedback(null);
+
     try {
+      if (unlockedMode === 'direct') {
+        setDirectApiKeys({}, [keyName]);
+        setKeyStatuses(buildDirectStatuses());
+        clearInputElement(keyName);
+        setFeedback({
+          ok: true,
+          text: lang === 'bn' ? `${keyName} মুছে ফেলা হয়েছে।` : `Cleared ${keyName}.`,
+        });
+        onConfigUpdated?.();
+        return;
+      }
+
+      if (!adminToken) return;
       const resp = await fetch(resolveApiUrl('/api/admin/config'), {
         method: 'POST',
         headers: {
@@ -515,17 +575,15 @@ export const AdminApiPanel: React.FC<AdminApiPanelProps> = ({
       } | null;
       if (data?.ok && Array.isArray(data.keys)) {
         applyStatuses(data.keys);
+        clearInputElement(keyName);
         setFeedback({
           ok: true,
-          text:
-            lang === 'bn'
-              ? `${keyName} মুছে ফেলা হয়েছে।`
-              : `Cleared ${keyName}.`,
+          text: lang === 'bn' ? `${keyName} মুছে ফেলা হয়েছে।` : `Cleared ${keyName}.`,
         });
         onConfigUpdated?.();
       }
     } finally {
-      setSaving(false);
+      setSavingKey(null);
     }
   };
 
@@ -560,10 +618,165 @@ export const AdminApiPanel: React.FC<AdminApiPanelProps> = ({
     }
   };
 
-  const visibleMetadata =
-    unlockedMode === 'direct'
-      ? KEY_METADATA.filter((m) => Boolean(m.directKey))
-      : KEY_METADATA;
+  const renderKeyCard = (meta: KeyMetaItem, stepIndex?: number) => {
+    const status = keyStatuses[meta.key];
+    const isConfigured = status?.configured ?? false;
+    const isVisible = Boolean(visibleFields[meta.key]);
+    const isSavingThis = savingKey === meta.key;
+
+    return (
+      <div
+        key={meta.key}
+        className={`rounded-xl border p-3.5 space-y-2.5 transition-colors ${
+          isConfigured
+            ? 'bg-emerald-50/50 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-900/60'
+            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700'
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            {typeof stepIndex === 'number' && (
+              <span
+                className={`w-6 h-6 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0 ${
+                  isConfigured
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-orange-600 text-white'
+                }`}
+              >
+                {isConfigured ? '✓' : lang === 'bn' ? BN_NUMS[stepIndex] : stepIndex + 1}
+              </span>
+            )}
+            <label
+              htmlFor={`admin-key-${meta.key}`}
+              className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate"
+            >
+              {lang === 'bn' ? meta.labelBn : meta.labelEn}
+            </label>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span
+              className={`text-[10px] font-bold inline-flex items-center gap-0.5 ${
+                isConfigured
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : 'text-slate-400 dark:text-slate-500'
+              }`}
+            >
+              {isConfigured && <CheckCircle2 className="w-3 h-3" aria-hidden="true" />}
+              <span>
+                {isConfigured
+                  ? status?.source === 'direct'
+                    ? lang === 'bn'
+                      ? 'সেভ আছে ✓'
+                      : 'Saved ✓'
+                    : status?.source === 'runtime'
+                    ? lang === 'bn'
+                      ? 'সেট আছে (এডমিন)'
+                      : 'Set (Admin)'
+                    : lang === 'bn'
+                    ? 'সেট আছে (সার্ভার)'
+                    : 'Set (Env)'
+                  : lang === 'bn'
+                  ? 'বাকি আছে'
+                  : 'Pending'}
+              </span>
+            </span>
+
+            {isConfigured && (
+              <button
+                type="button"
+                onClick={() => void handleClearKey(meta.key)}
+                disabled={Boolean(savingKey)}
+                title={lang === 'bn' ? 'মুছে ফেলুন' : 'Clear key'}
+                aria-label={`Clear ${meta.key}`}
+                className="text-slate-400 hover:text-red-600 dark:hover:text-red-400 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        <p className="text-[11px] text-slate-600 dark:text-slate-400">
+          {lang === 'bn' ? meta.hintBn : meta.hintEn}
+        </p>
+
+        <div className="flex flex-col sm:flex-row gap-2">
+          <div className="relative flex-1">
+            <input
+              ref={(el) => {
+                inputRefs.current[meta.key] = el;
+              }}
+              id={`admin-key-${meta.key}`}
+              type={isVisible ? 'text' : 'password'}
+              inputMode="text"
+              autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
+              defaultValue=""
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void handleSaveSingleKey(meta);
+                }
+              }}
+              placeholder={
+                isConfigured
+                  ? lang === 'bn'
+                    ? 'নতুন মান দিয়ে আপডেট করতে চাইলে এখানে লিখুন'
+                    : 'Paste new value to update'
+                  : lang === 'bn'
+                  ? meta.placeholderBn
+                  : meta.placeholderEn
+              }
+              className="w-full h-11 pl-3 pr-9 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-950 text-xs font-mono text-slate-900 dark:text-slate-100 placeholder:font-sans focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-orange-600/20 focus:border-orange-600"
+            />
+            <button
+              type="button"
+              onClick={() =>
+                setVisibleFields((prev) => ({
+                  ...prev,
+                  [meta.key]: !prev[meta.key],
+                }))
+              }
+              aria-label={isVisible ? 'Hide value' : 'Show value'}
+              className="w-8 h-9 absolute right-1 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 flex items-center justify-center cursor-pointer"
+            >
+              {isVisible ? (
+                <EyeOff className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <Eye className="w-4 h-4" aria-hidden="true" />
+              )}
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void handleSaveSingleKey(meta)}
+            disabled={Boolean(savingKey)}
+            className="h-11 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+          >
+            <Save className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>
+              {isSavingThis
+                ? lang === 'bn'
+                  ? 'সেভ হচ্ছে...'
+                  : 'Saving...'
+                : lang === 'bn'
+                ? typeof stepIndex === 'number' && !allRequiredComplete
+                  ? 'সেভ ও পরের ধাপ'
+                  : 'সেভ করুন'
+                : 'Save'}
+            </span>
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const activeMeta = REQUIRED_KEYS[activeStepIdx] || REQUIRED_KEYS[0];
+  const optionalKeys =
+    unlockedMode === 'direct' ? [] : KEY_METADATA.filter((m) => m.optional);
 
   return (
     <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
@@ -602,7 +815,7 @@ export const AdminApiPanel: React.FC<AdminApiPanelProps> = ({
         </div>
       </div>
 
-      {/* Mode Switch: Auto / Direct (No Server) / Server */}
+      {/* Mode Switch */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 p-2.5">
         <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
           {isDirectActive ? (
@@ -649,8 +862,8 @@ export const AdminApiPanel: React.FC<AdminApiPanelProps> = ({
         <div className="rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 p-3.5 space-y-2">
           <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
             {lang === 'bn'
-              ? 'ঐচ্ছিক সার্ভার URL (আলাদা লাইভ সার্ভার ব্যবহার করতে চাইলে দিন, নাহলে "সরাসরি অ্যাপ" মোডে সার্ভার ছাড়াই চলবে)'
-              : 'Optional Server URL (leave blank to run directly inside the app without a server)'}
+              ? 'ঐচ্ছিক সার্ভার URL (আলাদা সার্ভার ব্যবহার করতে চাইলে দিন)'
+              : 'Optional Server URL (leave blank to run directly inside the app)'}
           </div>
           <div className="flex flex-col sm:flex-row gap-2">
             <input
@@ -694,14 +907,14 @@ export const AdminApiPanel: React.FC<AdminApiPanelProps> = ({
             {isDirectActive
               ? needsSetup
                 ? lang === 'bn'
-                  ? 'সার্ভার ছাড়াই এই ডিভাইসে একটি এডমিন পাসওয়ার্ড সেট করুন — তারপর Telegram ও TextBee API Key সরাসরি অ্যাপে বসাতে পারবেন।'
-                  : 'Create a local device passcode to store Telegram & TextBee API keys directly inside the app without a server.'
+                  ? 'সার্ভার ছাড়াই এই ডিভাইসে একটি এডমিন পাসওয়ার্ড সেট করুন — তারপর একে একে সব API Key বসাতে পারবেন।'
+                  : 'Create a local device passcode to enter API keys step by step without a server.'
                 : lang === 'bn'
                 ? 'এই ডিভাইসে সেভ করা API Key দেখতে বা পরিবর্তন করতে পাসওয়ার্ড দিন।'
                 : 'Enter your local device passcode to manage direct API keys.'
               : needsSetup
               ? lang === 'bn'
-                ? 'প্রথমবার এডমিন পাসওয়ার্ড সেট করুন, তারপর সব API Key পরিবর্তন করতে পারবেন।'
+                ? 'প্রথমবার এডমিন পাসওয়ার্ড সেট করুন, তারপর একে একে সব API Key বসাতে পারবেন।'
                 : 'Set your admin passcode first to manage server API keys.'
               : lang === 'bn'
               ? 'সব API Key সেট বা পরিবর্তন করতে এডমিন পাসওয়ার্ড দিয়ে আনলক করুন।'
@@ -715,9 +928,14 @@ export const AdminApiPanel: React.FC<AdminApiPanelProps> = ({
                 aria-hidden="true"
               />
               <input
+                ref={passcodeInputRef}
                 type={showPasscode ? 'text' : 'password'}
                 autoComplete="off"
-                value={passcode}
+                defaultValue={passcode}
+                onInput={(e) => {
+                  setPasscode(e.currentTarget.value);
+                  setAuthError(null);
+                }}
                 onChange={(e) => {
                   setPasscode(e.target.value);
                   setAuthError(null);
@@ -749,7 +967,7 @@ export const AdminApiPanel: React.FC<AdminApiPanelProps> = ({
 
             <button
               type="submit"
-              disabled={authLoading || !passcode.trim()}
+              disabled={authLoading}
               className="h-11 px-5 rounded-xl bg-slate-900 dark:bg-orange-600 hover:bg-slate-800 dark:hover:bg-orange-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
               <Unlock className="w-4 h-4" aria-hidden="true" />
@@ -776,135 +994,107 @@ export const AdminApiPanel: React.FC<AdminApiPanelProps> = ({
           )}
         </form>
       ) : (
-        <form
-          onSubmit={(e) => void handleSave(e)}
-          className="rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 p-4 space-y-4"
-        >
-          <p className="text-[11px] text-slate-600 dark:text-slate-400">
-            {unlockedMode === 'direct'
-              ? lang === 'bn'
-                ? 'সরাসরি অ্যাপ মোড: এখানে দেওয়া API Key শুধু আপনার এই ফোন বা ব্রাউজারে সেভ থাকবে। আলাদা কোনো সার্ভার ছাড়াই অ্যাপ নিজেই টেলিগ্রাম ও এসএমএস পাঠাবে।'
-                : 'Direct App Mode: Keys entered here stay only on this device so the app calls Telegram & TextBee directly with no external server.'
-              : lang === 'bn'
-              ? 'যেই API গুলো নতুন করে সেট বা আপডেট করতে চান শুধু সেই খালি ঘরে মান বসিয়ে “API সেভ করুন” চাপুন। নিরাপত্তার জন্য আগের মানগুলো এখানে দেখানো হয় না।'
-              : 'Paste new values into any blank field below and click Save API Keys. Existing values stay hidden on the server for security.'}
-          </p>
+        <div className="rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 p-4 space-y-4">
+          {/* Progress Header */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                {lang === 'bn'
+                  ? `API সেটআপ অগ্রগতি: ${BN_NUMS[requiredCompletedCount - 1] ?? '০'} / ${BN_NUMS[REQUIRED_KEYS.length - 1]}`
+                  : `API Setup Progress: ${requiredCompletedCount} / ${REQUIRED_KEYS.length}`}
+              </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {visibleMetadata.map((meta) => {
-              const status = keyStatuses[meta.key];
-              const isConfigured = status?.configured ?? false;
-              const isVisible = Boolean(visibleFields[meta.key]);
-              return (
-                <div key={meta.key} className="space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <label
-                      htmlFor={`admin-key-${meta.key}`}
-                      className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate"
-                    >
-                      {lang === 'bn' ? meta.labelBn : meta.labelEn}
-                    </label>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <span
-                        className={`text-[10px] font-bold inline-flex items-center gap-0.5 ${
-                          isConfigured
-                            ? 'text-emerald-700 dark:text-emerald-400'
-                            : 'text-slate-400 dark:text-slate-500'
-                        }`}
-                      >
-                        {isConfigured && (
-                          <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
-                        )}
-                        <span>
-                          {isConfigured
-                            ? status?.source === 'direct'
-                              ? lang === 'bn'
-                                ? 'ডিভাইসে সেভ আছে'
-                                : 'Set (Local)'
-                              : status?.source === 'runtime'
-                              ? lang === 'bn'
-                                ? 'সেট আছে (এডমিন)'
-                                : 'Set (Admin)'
-                              : lang === 'bn'
-                              ? 'সেট আছে (সার্ভার)'
-                              : 'Set (Env)'
-                            : lang === 'bn'
-                            ? 'খালি'
-                            : 'Empty'}
-                        </span>
-                      </span>
-                      {isConfigured && (
-                        <button
-                          type="button"
-                          onClick={() => void handleClearKey(meta.key)}
-                          disabled={saving}
-                          title={lang === 'bn' ? 'মুছে ফেলুন' : 'Clear key'}
-                          aria-label={`Clear ${meta.key}`}
-                          className="text-slate-400 hover:text-red-600 dark:hover:text-red-400 cursor-pointer"
-                        >
-                          <Trash2 className="w-3 h-3" aria-hidden="true" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
+              <button
+                type="button"
+                onClick={() => setShowAllAtOnce((prev) => !prev)}
+                className="text-[11px] font-semibold text-orange-700 dark:text-orange-400 hover:underline cursor-pointer"
+              >
+                {showAllAtOnce
+                  ? lang === 'bn'
+                    ? 'একে একে দেখুন'
+                    : 'Step-by-step view'
+                  : lang === 'bn'
+                  ? 'সবগুলো একসাথে দেখুন'
+                  : 'Show all boxes'}
+              </button>
+            </div>
 
-                  <div className="relative">
-                    <input
-                      id={`admin-key-${meta.key}`}
-                      type={isVisible ? 'text' : 'password'}
-                      autoComplete="off"
-                      value={draftValues[meta.key] || ''}
-                      onChange={(e) =>
-                        setDraftValues((prev) => ({
-                          ...prev,
-                          [meta.key]: e.target.value,
-                        }))
-                      }
-                      placeholder={
-                        lang === 'bn' ? meta.placeholderBn : meta.placeholderEn
-                      }
-                      className="w-full h-10 pl-3 pr-9 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-950 text-xs font-mono text-slate-900 dark:text-slate-100 placeholder:font-sans focus:outline-none focus:ring-2 focus:ring-orange-600/20 focus:border-orange-600"
-                    />
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setVisibleFields((prev) => ({
-                          ...prev,
-                          [meta.key]: !prev[meta.key],
-                        }))
-                      }
-                      aria-label={isVisible ? 'Hide value' : 'Show value'}
-                      className="w-8 h-8 absolute right-1 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 flex items-center justify-center cursor-pointer"
-                    >
-                      {isVisible ? (
-                        <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
-                      ) : (
-                        <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-                      )}
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+            <div className="w-full h-2 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+              <div
+                className={`h-full transition-all duration-300 ${
+                  allRequiredComplete ? 'bg-emerald-500' : 'bg-orange-500'
+                }`}
+                style={{
+                  width: `${Math.round((requiredCompletedCount / REQUIRED_KEYS.length) * 100)}%`,
+                }}
+              />
+            </div>
+
+            {/* Step Selector Pills */}
+            <div className="grid grid-cols-4 gap-1.5 pt-1">
+              {REQUIRED_KEYS.map((meta, idx) => {
+                const done = Boolean(keyStatuses[meta.key]?.configured);
+                const isActive = !showAllAtOnce && activeStepIdx === idx;
+                return (
+                  <button
+                    key={meta.key}
+                    type="button"
+                    onClick={() => {
+                      setShowAllAtOnce(false);
+                      setActiveStepIdx(idx);
+                    }}
+                    className={`min-h-[38px] px-2 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+                      done
+                        ? isActive
+                          ? 'bg-emerald-600 text-white border-emerald-600'
+                          : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800'
+                        : isActive
+                        ? 'bg-orange-600 text-white border-orange-600'
+                        : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    <span>{done ? '✓' : lang === 'bn' ? BN_NUMS[idx] : idx + 1}</span>
+                    <span className="truncate hidden sm:inline">
+                      {idx === 0
+                        ? lang === 'bn'
+                          ? 'টোকেন'
+                          : 'Token'
+                        : idx === 1
+                        ? lang === 'bn'
+                          ? 'চ্যানেল'
+                          : 'Channel'
+                        : idx === 2
+                        ? 'SMS Key'
+                        : 'Device ID'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <span className="text-[11px] text-slate-500 dark:text-slate-400">
-              {unlockedMode === 'direct'
-                ? lang === 'bn'
-                  ? 'আলাদা সার্ভার ছাড়াই এই ফোন থেকেই টেলিগ্রাম ও এসএমএস কাজ করবে।'
-                  : 'Runs directly from this phone without needing a backend server.'
-                : lang === 'bn'
-                ? 'সেভ করার সাথে সাথেই API চালু হবে। স্থায়ী করতে AI Studio Secrets-এও একই মান যোগ করুন।'
-                : 'Keys activate immediately after saving. Add them to Secrets to persist across restarts.'}
-            </span>
+          {/* Complete Banner when all 4 required keys are saved */}
+          {allRequiredComplete && (
+            <div className="rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 text-emerald-900 dark:text-emerald-100">
+                <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
+                <div>
+                  <div className="text-sm font-bold">
+                    {lang === 'bn' ? 'কমপ্লিট! সব API Key সেভ হয়েছে ✓' : 'Complete! All API Keys Saved ✓'}
+                  </div>
+                  <p className="text-[11px] opacity-90 mt-0.5">
+                    {lang === 'bn'
+                      ? 'টেলিগ্রাম ও TextBee SMS এখন ব্যবহারের জন্য পুরোপুরি প্রস্তুত।'
+                      : 'Telegram and TextBee SMS are now fully configured and ready to use.'}
+                  </p>
+                </div>
+              </div>
 
-            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => void handleInlineTelegramTest()}
-                disabled={testingTg || saving}
-                className="min-h-[40px] px-4 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                disabled={testingTg}
+                className="min-h-[38px] px-4 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shrink-0"
               >
                 <Send className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>
@@ -917,28 +1107,73 @@ export const AdminApiPanel: React.FC<AdminApiPanelProps> = ({
                     : 'Test Telegram'}
                 </span>
               </button>
-
-              <button
-                type="submit"
-                disabled={saving}
-                className="min-h-[40px] px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Save className="w-4 h-4" aria-hidden="true" />
-                <span>
-                  {saving
-                    ? lang === 'bn'
-                      ? 'সেভ হচ্ছে...'
-                      : 'Saving...'
-                    : lang === 'bn'
-                    ? 'API সেভ করুন'
-                    : 'Save API Keys'}
-                </span>
-              </button>
             </div>
-          </div>
+          )}
+
+          {/* Step-by-Step OR All-at-Once Key Cards */}
+          {showAllAtOnce ? (
+            <div className="space-y-2.5">
+              {REQUIRED_KEYS.map((meta, idx) => renderKeyCard(meta, idx))}
+              {optionalKeys.length > 0 && (
+                <div className="pt-2 border-t border-slate-200 dark:border-slate-700 space-y-2.5">
+                  <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                    {lang === 'bn' ? 'ঐচ্ছিক সার্ভার API (প্রয়োজন হলে)' : 'Optional Server APIs'}
+                  </div>
+                  {optionalKeys.map((meta) => renderKeyCard(meta))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {renderKeyCard(activeMeta, activeStepIdx)}
+
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveStepIdx((prev) => Math.max(0, prev - 1))}
+                  disabled={activeStepIdx === 0}
+                  className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 disabled:opacity-40 inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{lang === 'bn' ? 'আগের ধাপ' : 'Previous'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleInlineTelegramTest()}
+                  disabled={testingTg}
+                  className="h-9 px-3.5 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>
+                    {testingTg
+                      ? lang === 'bn'
+                        ? 'টেস্ট হচ্ছে...'
+                        : 'Testing...'
+                      : lang === 'bn'
+                      ? 'টেলিগ্রাম টেস্ট'
+                      : 'Test Telegram'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setActiveStepIdx((prev) => Math.min(REQUIRED_KEYS.length - 1, prev + 1))
+                  }
+                  disabled={activeStepIdx === REQUIRED_KEYS.length - 1}
+                  className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 disabled:opacity-40 inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <span>{lang === 'bn' ? 'পরের ধাপ' : 'Next'}</span>
+                  <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          )}
 
           {feedback && (
             <div
+              role="status"
               className={`rounded-xl px-3.5 py-2.5 text-xs font-semibold border ${
                 feedback.ok
                   ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900/60 text-emerald-800 dark:text-emerald-200'
@@ -948,7 +1183,7 @@ export const AdminApiPanel: React.FC<AdminApiPanelProps> = ({
               {feedback.text}
             </div>
           )}
-        </form>
+        </div>
       )}
     </div>
   );
