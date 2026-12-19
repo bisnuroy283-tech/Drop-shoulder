@@ -812,6 +812,135 @@ async function createServer() {
     }
   });
 
+  app.post('/api/textbee-test', async (req: Request, res: Response) => {
+    try {
+      const caller = await verifyFirebaseBearerToken(req.headers.authorization);
+      const actorKey = caller ? `uid:${caller.uid}` : `ip:${req.ip || 'unknown'}`;
+      const rate = checkRateLimit(actorKey);
+      if (!rate.allowed) {
+        res.setHeader('Retry-After', String(rate.retryAfterSec));
+        res.status(429).json({
+          ok: false,
+          code: 'RATE_LIMITED',
+          error: `Rate limit exceeded. Retry in ${rate.retryAfterSec}s.`,
+        });
+        return;
+      }
+
+      const apiKey = getSecret('TEXTBEE_API_KEY').replace(/^Bearer\s+/i, '').trim();
+      const deviceId = getSecret('TEXTBEE_DEVICE_ID').trim();
+      const body = (req.body || {}) as Record<string, unknown>;
+      const lang = safeStr(body.lang, 8) === 'en' ? 'en' : 'bn';
+
+      if (!apiKey) {
+        res.status(503).json({
+          ok: false,
+          code: 'TEXTBEE_NOT_CONFIGURED',
+          error:
+            lang === 'bn'
+              ? 'সার্ভারে TEXTBEE_API_KEY সেট করা নেই।'
+              : 'TEXTBEE_API_KEY is not configured on the server.',
+        });
+        return;
+      }
+
+      const tbResp = await fetch('https://api.textbee.dev/api/v1/gateway/devices', {
+        method: 'GET',
+        headers: { 'x-api-key': apiKey },
+        signal: AbortSignal.timeout(10_000),
+      });
+      const tbJson = (await tbResp.json().catch(() => null)) as {
+        data?: Array<{ _id?: string; id?: string; name?: string; enabled?: boolean }>;
+        message?: string | string[];
+        error?: string;
+      } | null;
+
+      if (!tbResp.ok) {
+        const rawMsg = tbJson?.message
+          ? Array.isArray(tbJson.message)
+            ? tbJson.message.join(', ')
+            : String(tbJson.message)
+          : tbJson?.error || `TextBee HTTP ${tbResp.status}`;
+        res.status(tbResp.status >= 500 ? 502 : 400).json({
+          ok: false,
+          code: 'TEXTBEE_API_ERROR',
+          error:
+            tbResp.status === 401 || tbResp.status === 403
+              ? lang === 'bn'
+                ? `TextBee API Key ভুল বা বাতিল হয়েছে (${rawMsg})।`
+                : `TextBee API Key is invalid (${rawMsg}).`
+              : rawMsg,
+        });
+        return;
+      }
+
+      const devices = Array.isArray(tbJson?.data)
+        ? tbJson.data
+        : Array.isArray(tbJson)
+        ? (tbJson as Array<{ _id?: string; id?: string; name?: string; enabled?: boolean }>)
+        : [];
+      if (devices.length === 0) {
+        res.status(400).json({
+          ok: false,
+          code: 'TEXTBEE_NO_DEVICE',
+          error:
+            lang === 'bn'
+              ? 'API Key সঠিক, কিন্তু TextBee-তে কোনো ফোন যুক্ত নেই।'
+              : 'API Key is valid, but no device is connected in TextBee.',
+        });
+        return;
+      }
+      if (deviceId) {
+        const matched = devices.find((d) => (d._id || d.id) === deviceId);
+        if (!matched) {
+          res.status(400).json({
+            ok: false,
+            code: 'TEXTBEE_DEVICE_NOT_FOUND',
+            error:
+              lang === 'bn'
+                ? `সংরক্ষিত Device ID পাওয়া যায়নি (মোট যুক্ত ফোন: ${devices.length}টি)।`
+                : `Saved Device ID was not found (${devices.length} device(s) connected).`,
+          });
+          return;
+        }
+        if (matched.enabled === false) {
+          res.status(400).json({
+            ok: false,
+            code: 'TEXTBEE_DEVICE_DISABLED',
+            error:
+              lang === 'bn'
+                ? `ফোনটি (${matched.name || 'Device'}) TextBee-তে বন্ধ আছে।`
+                : `Device (${matched.name || 'Device'}) is disabled in TextBee.`,
+          });
+          return;
+        }
+        res.json({
+          ok: true,
+          message:
+            lang === 'bn'
+              ? `TextBee সংযোগ সফল! ফোন: ${matched.name || deviceId}`
+              : `TextBee connected! Device: ${matched.name || deviceId}`,
+        });
+        return;
+      }
+      res.json({
+        ok: true,
+        message:
+          lang === 'bn'
+            ? `TextBee সংযোগ সফল! যুক্ত ফোন: ${devices.length}টি।`
+            : `TextBee connected! ${devices.length} device(s) found.`,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Server error';
+      console.error('[TextBeeTestError]', msg);
+      res.status(500).json({
+        ok: false,
+        code: 'TEXTBEE_SERVER_ERROR',
+        error: 'Failed to communicate with TextBee SMS Gateway.',
+      });
+    }
+  });
+
   app.post('/api/send-sms', async (req: Request, res: Response) => {
     try {
       const caller = await verifyFirebaseBearerToken(req.headers.authorization);
@@ -827,8 +956,8 @@ async function createServer() {
         return;
       }
 
-      const apiKey = getSecret('TEXTBEE_API_KEY');
-      const deviceId = getSecret('TEXTBEE_DEVICE_ID');
+      const apiKey = getSecret('TEXTBEE_API_KEY').replace(/^Bearer\s+/i, '').trim();
+      const deviceId = getSecret('TEXTBEE_DEVICE_ID').trim();
 
       if (!apiKey) {
         res.status(503).json({
@@ -839,21 +968,45 @@ async function createServer() {
         return;
       }
 
+      const bnDigits: Record<string, string> = {
+        '০': '0',
+        '১': '1',
+        '২': '2',
+        '৩': '3',
+        '৪': '4',
+        '৫': '5',
+        '৬': '6',
+        '৭': '7',
+        '৮': '8',
+        '৯': '9',
+      };
+      const normalizeServerPhone = (raw: unknown): string => {
+        const ascii = Array.from(String(raw || ''))
+          .map((ch) => bnDigits[ch] ?? ch)
+          .join('');
+        let cleaned = ascii.replace(/[^\d+]/g, '');
+        if (!cleaned) return '';
+        if (cleaned.startsWith('00')) cleaned = `+${cleaned.slice(2)}`;
+        const hasPlus = cleaned.startsWith('+');
+        const digits = cleaned.replace(/\D/g, '');
+        if (!digits) return '';
+        if (/^88001[3-9]\d{8}$/.test(digits)) return `+880${digits.slice(4)}`;
+        if (/^01[3-9]\d{8}$/.test(digits)) return `+88${digits}`;
+        if (/^8801[3-9]\d{8}$/.test(digits)) return `+${digits}`;
+        if (/^[6-9]\d{9}$/.test(digits)) return `+91${digits}`;
+        if (/^0[6-9]\d{9}$/.test(digits)) return `+91${digits.slice(1)}`;
+        if (/^91[6-9]\d{9}$/.test(digits)) return `+${digits}`;
+        return hasPlus ? `+${digits}` : digits;
+      };
+
       const body = (req.body || {}) as Record<string, unknown>;
       const message = safeStr(body.message, 1000);
       const rawRecipients = Array.isArray(body.recipients) ? body.recipients : [body.recipient];
       const validRecipients: string[] = [];
 
       for (const r of rawRecipients) {
-        const cleaned = String(r || '').replace(/[^0-9+]/g, '');
-        if (!cleaned) continue;
-        let normalized = cleaned;
-        if (normalized.startsWith('01') && normalized.length === 11) {
-          normalized = `+88${normalized}`;
-        } else if (normalized.startsWith('880') && normalized.length === 13) {
-          normalized = `+${normalized}`;
-        }
-        if (normalized.length >= 10) {
+        const normalized = normalizeServerPhone(r);
+        if (normalized.replace(/\D/g, '').length >= 10) {
           validRecipients.push(normalized);
         }
       }
@@ -888,10 +1041,15 @@ async function createServer() {
       const tbJson = (await tbResp.json().catch(() => null)) as Record<string, unknown> | null;
 
       if (!tbResp.ok) {
+        const rawMsg = tbJson?.message
+          ? Array.isArray(tbJson.message)
+            ? tbJson.message.join(', ')
+            : String(tbJson.message)
+          : (tbJson?.error as string) || `TextBee HTTP ${tbResp.status}`;
         res.status(tbResp.status >= 500 ? 502 : 400).json({
           ok: false,
           code: 'TEXTBEE_API_ERROR',
-          error: (tbJson?.message as string) || `TextBee HTTP ${tbResp.status}`,
+          error: rawMsg,
         });
         return;
       }

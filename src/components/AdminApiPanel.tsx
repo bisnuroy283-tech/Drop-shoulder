@@ -8,6 +8,7 @@ import {
   Globe,
   KeyRound,
   Lock,
+  MessageSquare,
   Save,
   Send,
   ShieldCheck,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react';
 import type { Language } from '../types/ledger';
 import { testTelegramConnection } from '../services/telegramPublisher';
+import { testTextBeeConnection } from '../services/textbeePublisher';
 import {
   getSavedApiBaseUrl,
   isCapacitorNativeOrigin,
@@ -95,8 +97,8 @@ const KEY_METADATA: KeyMetaItem[] = [
     directKey: 'TEXTBEE_DEVICE_ID',
     labelBn: 'এসএমএস Device ID (TextBee)',
     labelEn: 'TextBee Device ID',
-    hintBn: 'TextBee অ্যাপ যুক্ত ফোনের Device ID বসিয়ে সেভ করুন।',
-    hintEn: 'Paste the Device ID of your connected TextBee phone.',
+    hintBn: 'TextBee অ্যাপ যুক্ত ফোনের Device ID দিন। নিশ্চিত না হলে খালি রেখে "SMS টেস্ট" বাটনে যাচাই করুন।',
+    hintEn: 'Paste the Device ID of your TextBee phone, or leave blank to use your default device.',
     placeholderBn: 'TextBee ফোনের Device ID দিন',
     placeholderEn: 'Paste TextBee Device ID',
   },
@@ -143,6 +145,7 @@ export const AdminApiPanel: React.FC<AdminApiPanelProps> = ({
   const [visibleFields, setVisibleFields] = useState<Record<string, boolean>>({});
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [testingTg, setTestingTg] = useState(false);
+  const [testingSms, setTestingSms] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   const [activeStepIdx, setActiveStepIdx] = useState(0);
@@ -618,6 +621,37 @@ export const AdminApiPanel: React.FC<AdminApiPanelProps> = ({
     }
   };
 
+  const handleInlineSmsTest = async () => {
+    if (testingSms) return;
+    setTestingSms(true);
+    setFeedback(null);
+    try {
+      const res = await testTextBeeConnection(lang);
+      if (res.ok) {
+        setFeedback({
+          ok: true,
+          text:
+            res.message ||
+            (lang === 'bn'
+              ? 'সফল! TextBee SMS কানেকশন ও ফোন প্রস্তুত আছে।'
+              : 'Success! TextBee SMS gateway and device are ready.'),
+        });
+      } else {
+        setFeedback({
+          ok: false,
+          text:
+            res.error ||
+            (lang === 'bn'
+              ? 'TextBee SMS যাচাই ব্যর্থ হয়েছে। API Key ও Device ID পরীক্ষা করুন।'
+              : 'TextBee test failed. Check API Key and Device ID.'),
+        });
+      }
+      onConfigUpdated?.();
+    } finally {
+      setTestingSms(false);
+    }
+  };
+
   const renderKeyCard = (meta: KeyMetaItem, stepIndex?: number) => {
     const status = keyStatuses[meta.key];
     const isConfigured = status?.configured ?? false;
@@ -1090,23 +1124,43 @@ export const AdminApiPanel: React.FC<AdminApiPanelProps> = ({
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => void handleInlineTelegramTest()}
-                disabled={testingTg}
-                className="min-h-[38px] px-4 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shrink-0"
-              >
-                <Send className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>
-                  {testingTg
-                    ? lang === 'bn'
-                      ? 'টেস্ট হচ্ছে...'
-                      : 'Testing...'
-                    : lang === 'bn'
-                    ? 'টেলিগ্রাম টেস্ট'
-                    : 'Test Telegram'}
-                </span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void handleInlineTelegramTest()}
+                  disabled={testingTg}
+                  className="min-h-[38px] px-3.5 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>
+                    {testingTg
+                      ? lang === 'bn'
+                        ? 'টেস্ট হচ্ছে...'
+                        : 'Testing...'
+                      : lang === 'bn'
+                      ? 'টেলিগ্রাম টেস্ট'
+                      : 'Test Telegram'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleInlineSmsTest()}
+                  disabled={testingSms}
+                  className="min-h-[38px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>
+                    {testingSms
+                      ? lang === 'bn'
+                        ? 'যাচাই হচ্ছে...'
+                        : 'Checking...'
+                      : lang === 'bn'
+                      ? 'SMS টেস্ট'
+                      : 'Test SMS'}
+                  </span>
+                </button>
+              </div>
             </div>
           )}
 
@@ -1138,23 +1192,43 @@ export const AdminApiPanel: React.FC<AdminApiPanelProps> = ({
                   <span>{lang === 'bn' ? 'আগের ধাপ' : 'Previous'}</span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => void handleInlineTelegramTest()}
-                  disabled={testingTg}
-                  className="h-9 px-3.5 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Send className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>
-                    {testingTg
-                      ? lang === 'bn'
-                        ? 'টেস্ট হচ্ছে...'
-                        : 'Testing...'
-                      : lang === 'bn'
-                      ? 'টেলিগ্রাম টেস্ট'
-                      : 'Test Telegram'}
-                  </span>
-                </button>
+                <div className="flex flex-wrap items-center justify-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleInlineTelegramTest()}
+                    disabled={testingTg}
+                    className="h-9 px-3 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>
+                      {testingTg
+                        ? lang === 'bn'
+                          ? 'টেস্ট হচ্ছে...'
+                          : 'Testing...'
+                        : lang === 'bn'
+                        ? 'টেলিগ্রাম টেস্ট'
+                        : 'Test Telegram'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleInlineSmsTest()}
+                    disabled={testingSms}
+                    className="h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>
+                      {testingSms
+                        ? lang === 'bn'
+                          ? 'যাচাই হচ্ছে...'
+                          : 'Checking...'
+                        : lang === 'bn'
+                        ? 'SMS টেস্ট'
+                        : 'Test SMS'}
+                    </span>
+                  </button>
+                </div>
 
                 <button
                   type="button"

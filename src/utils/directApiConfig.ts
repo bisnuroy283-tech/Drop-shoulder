@@ -37,15 +37,72 @@ export function normalizeTelegramChannelId(raw: string): string {
   return trimmed;
 }
 
-export function normalizeBangladeshiPhone(raw: string): string {
-  let clean = raw.replace(/[\s\-()]/g, '');
-  if (!clean) return '';
-  if (clean.startsWith('01') && clean.length === 11) {
-    clean = `+88${clean}`;
-  } else if (clean.startsWith('880') && clean.length === 13) {
-    clean = `+${clean}`;
+const BN_DIGIT_MAP: Record<string, string> = {
+  '০': '0',
+  '১': '1',
+  '২': '2',
+  '৩': '3',
+  '৪': '4',
+  '৫': '5',
+  '৬': '6',
+  '৭': '7',
+  '৮': '8',
+  '৯': '9',
+};
+
+function toAsciiDigits(raw: string): string {
+  let out = '';
+  for (const ch of raw) {
+    out += BN_DIGIT_MAP[ch] ?? ch;
   }
-  return clean;
+  return out;
+}
+
+function sanitizeApiSecret(raw: string): string {
+  return raw
+    .replace(/[\u200B-\u200D\uFEFF\r\n]/g, '')
+    .trim()
+    .replace(/^["'`]+|["'`]+$/g, '')
+    .trim();
+}
+
+export function normalizeBangladeshiPhone(raw: string): string {
+  let clean = toAsciiDigits(raw).replace(/[\u200B-\u200D\uFEFF\s\-().]/g, '');
+  if (!clean) return '';
+  clean = clean.replace(/[^\d+]/g, '');
+  if (clean.startsWith('00')) {
+    clean = `+${clean.slice(2)}`;
+  }
+  if (clean.startsWith('++')) {
+    clean = `+${clean.slice(2).replace(/\+/g, '')}`;
+  }
+  const hasPlus = clean.startsWith('+');
+  const digits = clean.replace(/\D/g, '');
+  if (!digits) return '';
+
+  // Bangladesh formats (including accidental double zero like +880017...)
+  if (/^88001[3-9]\d{8}$/.test(digits)) {
+    return `+880${digits.slice(4)}`;
+  }
+  if (/^01[3-9]\d{8}$/.test(digits)) {
+    return `+88${digits}`;
+  }
+  if (/^8801[3-9]\d{8}$/.test(digits)) {
+    return `+${digits}`;
+  }
+
+  // India formats (West Bengal & rest of India: 10 digits starting 6-9)
+  if (/^[6-9]\d{9}$/.test(digits)) {
+    return `+91${digits}`;
+  }
+  if (/^0[6-9]\d{9}$/.test(digits)) {
+    return `+91${digits.slice(1)}`;
+  }
+  if (/^91[6-9]\d{9}$/.test(digits)) {
+    return `+${digits}`;
+  }
+
+  return hasPlus ? `+${digits}` : digits;
 }
 
 export function getApiRunMode(): ApiRunMode {
@@ -87,12 +144,15 @@ export function getDirectApiKeys(): DirectApiKeysMap {
     for (const key of DIRECT_KEY_NAMES) {
       const val = parsed[key];
       if (typeof val === 'string' && val.trim()) {
+        const cleaned = sanitizeApiSecret(val);
         result[key] =
           key === 'TELEGRAM_BOT_TOKEN'
-            ? normalizeTelegramBotToken(val)
+            ? normalizeTelegramBotToken(cleaned)
             : key === 'TELEGRAM_CHANNEL_ID'
-            ? normalizeTelegramChannelId(val)
-            : val.trim();
+            ? normalizeTelegramChannelId(cleaned)
+            : key === 'TEXTBEE_API_KEY'
+            ? cleaned.replace(/^Bearer\s+/i, '').trim()
+            : cleaned;
       }
     }
     return result;
@@ -109,12 +169,15 @@ export function setDirectApiKeys(
   for (const key of DIRECT_KEY_NAMES) {
     const raw = updates[key];
     if (typeof raw === 'string' && raw.trim()) {
+      const cleaned = sanitizeApiSecret(raw);
       next[key] =
         key === 'TELEGRAM_BOT_TOKEN'
-          ? normalizeTelegramBotToken(raw)
+          ? normalizeTelegramBotToken(cleaned)
           : key === 'TELEGRAM_CHANNEL_ID'
-          ? normalizeTelegramChannelId(raw)
-          : raw.trim();
+          ? normalizeTelegramChannelId(cleaned)
+          : key === 'TEXTBEE_API_KEY'
+          ? cleaned.replace(/^Bearer\s+/i, '').trim()
+          : cleaned;
     }
   }
   for (const rawKey of clearKeys) {
@@ -390,6 +453,143 @@ export async function directTelegramSendPdf(params: {
   }
 }
 
+function extractTextBeeMessage(
+  json: { message?: string | string[]; error?: string } | null,
+  status: number
+): string {
+  if (json?.message) {
+    return Array.isArray(json.message) ? json.message.join(', ') : String(json.message);
+  }
+  if (json?.error) {
+    return String(json.error);
+  }
+  return `TextBee HTTP ${status}`;
+}
+
+function formatTextBeeApiError(
+  status: number,
+  rawMsg: string,
+  hasDeviceId: boolean,
+  lang: 'bn' | 'en'
+): string {
+  const lower = rawMsg.toLowerCase();
+  if (status === 401 || status === 403 || lower.includes('api key') || lower.includes('unauthorized')) {
+    return lang === 'bn'
+      ? `TextBee API Key ভুল বা বাতিল হয়েছে (${rawMsg})। সেটিংস → এডমিন প্যানেলে সঠিক API Key দিন।`
+      : `TextBee API Key is invalid or unauthorized (${rawMsg}). Check Settings → Admin Panel.`;
+  }
+  if (
+    hasDeviceId &&
+    (lower.includes('device') || status === 404)
+  ) {
+    return lang === 'bn'
+      ? `TextBee Device ID ভুল বা ফোনটি বন্ধ আছে (${rawMsg})। এডমিন প্যানেলে Device ID যাচাই করুন অথবা মুছে দিন।`
+      : `TextBee Device ID is invalid or offline (${rawMsg}). Verify or clear Device ID in Admin Panel.`;
+  }
+  return rawMsg;
+}
+
+export async function directTextBeeTest(lang: 'bn' | 'en' = 'bn'): Promise<DirectResult> {
+  const keys = getDirectApiKeys();
+  const apiKey = keys.TEXTBEE_API_KEY || '';
+  const deviceId = keys.TEXTBEE_DEVICE_ID || '';
+  if (!apiKey) {
+    return {
+      ok: false,
+      code: 'TEXTBEE_NOT_CONFIGURED',
+      error:
+        lang === 'bn'
+          ? 'অ্যাডমিন প্যানেলে TextBee API Key সেট করুন।'
+          : 'Set TextBee API Key in the Admin Panel.',
+    };
+  }
+  try {
+    const resp = await fetch('https://api.textbee.dev/api/v1/gateway/devices', {
+      method: 'GET',
+      headers: {
+        'x-api-key': apiKey,
+      },
+    });
+    const json = (await resp.json().catch(() => null)) as {
+      data?: Array<{ _id?: string; id?: string; name?: string; enabled?: boolean; isDefault?: boolean }>;
+      message?: string | string[];
+      error?: string;
+    } | null;
+    if (!resp.ok) {
+      const rawMsg = extractTextBeeMessage(json, resp.status);
+      return {
+        ok: false,
+        code: 'TEXTBEE_API_ERROR',
+        error: formatTextBeeApiError(resp.status, rawMsg, false, lang),
+      };
+    }
+    const devices = Array.isArray(json?.data) ? json.data : Array.isArray(json) ? (json as Array<{ _id?: string; id?: string; name?: string; enabled?: boolean }>) : [];
+    if (devices.length === 0) {
+      return {
+        ok: false,
+        code: 'TEXTBEE_NO_DEVICE',
+        error:
+          lang === 'bn'
+            ? 'TextBee API Key সঠিক, কিন্তু কোনো ফোন (Device) যুক্ত নেই। TextBee অ্যাপে লগইন করে ফোন যুক্ত করুন।'
+            : 'API Key is valid, but no Android device is connected in TextBee.',
+      };
+    }
+    if (deviceId) {
+      const matched = devices.find((d) => (d._id || d.id) === deviceId);
+      if (!matched) {
+        return {
+          ok: false,
+          code: 'TEXTBEE_DEVICE_NOT_FOUND',
+          error:
+            lang === 'bn'
+              ? `সংরক্ষিত Device ID এই অ্যাকাউন্টে পাওয়া যায়নি। এডমিন প্যানেলে সঠিক Device ID দিন (মোট যুক্ত ফোন: ${devices.length}টি)।`
+              : `Saved Device ID was not found in your TextBee account (connected devices: ${devices.length}).`,
+        };
+      }
+      if (matched.enabled === false) {
+        return {
+          ok: false,
+          code: 'TEXTBEE_DEVICE_DISABLED',
+          error:
+            lang === 'bn'
+              ? `ফোনটি (${matched.name || 'Device'}) TextBee-তে বন্ধ (disabled) আছে। ফোনে TextBee অ্যাপ চালু করুন।`
+              : `Device (${matched.name || 'Device'}) is disabled in TextBee. Enable it on your phone.`,
+        };
+      }
+      return {
+        ok: true,
+        data: {
+          count: devices.length,
+          deviceName: matched.name || '',
+        },
+        error:
+          lang === 'bn'
+            ? `TextBee সংযোগ সফল! ফোন যুক্ত আছে: ${matched.name || deviceId}`
+            : `TextBee connected! Active device: ${matched.name || deviceId}`,
+      };
+    }
+    return {
+      ok: true,
+      data: { count: devices.length },
+      error:
+        lang === 'bn'
+          ? `TextBee সংযোগ সফল! যুক্ত ফোন পাওয়া গেছে: ${devices.length}টি।`
+          : `TextBee connected! ${devices.length} device(s) found.`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      code: 'TEXTBEE_NETWORK_ERROR',
+      error:
+        lang === 'bn'
+          ? 'TextBee সার্ভারে সংযোগ করা যায়নি। ইন্টারনেট সংযোগ পরীক্ষা করুন।'
+          : err instanceof Error
+          ? err.message
+          : 'Network error connecting to TextBee.',
+    };
+  }
+}
+
 export async function directTextBeeSendSms(
   recipientPhone: string,
   message: string,
@@ -409,13 +609,14 @@ export async function directTextBeeSendSms(
     };
   }
   const normalizedPhone = normalizeBangladeshiPhone(recipientPhone);
-  if (normalizedPhone.length < 10 || !message.trim()) {
+  const digitCount = normalizedPhone.replace(/\D/g, '').length;
+  if (digitCount < 10 || !message.trim()) {
     return {
       ok: false,
       code: 'INVALID_SMS_PAYLOAD',
       error:
         lang === 'bn'
-          ? 'সঠিক ফোন নম্বর ও মেসেজ দিন।'
+          ? 'সঠিক ফোন নম্বর (যেমন 017xxxxxxxx বা +91...) ও মেসেজ দিন।'
           : 'Valid recipient phone number and message are required.',
     };
   }
@@ -436,14 +637,15 @@ export async function directTextBeeSendSms(
       body: JSON.stringify(payload),
     });
     const json = (await resp.json().catch(() => null)) as {
-      message?: string;
+      message?: string | string[];
       error?: string;
     } | null;
     if (!resp.ok) {
+      const rawMsg = extractTextBeeMessage(json, resp.status);
       return {
         ok: false,
         code: 'TEXTBEE_API_ERROR',
-        error: json?.message || json?.error || `TextBee HTTP ${resp.status}`,
+        error: formatTextBeeApiError(resp.status, rawMsg, Boolean(deviceId), lang),
       };
     }
     return { ok: true, data: json };
@@ -453,10 +655,10 @@ export async function directTextBeeSendSms(
       code: 'TEXTBEE_NETWORK_ERROR',
       error:
         lang === 'bn'
-          ? 'সরাসরি TextBee SMS পাঠাতে নেটওয়ার্ক/ব্রাউজার বাধা দিয়েছে। APK বা লাইভ সার্ভার URL ব্যবহার করুন।'
+          ? 'সরাসরি TextBee SMS পাঠাতে নেটওয়ার্ক সমস্যা হয়েছে। ইন্টারনেট সংযোগ পরীক্ষা করুন অথবা লাইভ সার্ভার URL ব্যবহার করুন।'
           : err instanceof Error
           ? err.message
-          : 'Network/CORS error calling TextBee directly.',
+          : 'Network error calling TextBee directly.',
     };
   }
 }

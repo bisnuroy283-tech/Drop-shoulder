@@ -93,6 +93,9 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const [note, setNote] = useState('');
   const [showBnNoteKb, setShowBnNoteKb] = useState(false);
   const noteInputRef = React.useRef<HTMLInputElement>(null);
+  const payPhoneInputRef = React.useRef<HTMLInputElement>(null);
+  const receiptPhoneInputRef = React.useRef<HTMLInputElement>(null);
+  const lastOpenedTargetRef = React.useRef<PaymentModalTarget | null>(null);
   const [selectedEntryIds, setSelectedEntryIds] = useState<string[]>([]);
   const [deductedEntryIds, setDeductedEntryIds] = useState<string[]>([]);
   const [postToTelegram, setPostToTelegram] = useState(canPostTelegram);
@@ -123,7 +126,22 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   }, [savedReceipt?.payment.id]);
 
   const handleSendTextBeeSmsNow = async () => {
-    if (!savedReceipt || !receiptPhone.trim()) return;
+    if (!savedReceipt) return;
+    const livePhone = (receiptPhoneInputRef.current?.value ?? receiptPhone).trim();
+    if (livePhone !== receiptPhone) {
+      setReceiptPhone(livePhone);
+    }
+    if (!livePhone) {
+      setSmsStatusMessage({
+        ok: false,
+        text:
+          lang === 'bn'
+            ? 'SMS পাঠাতে উপরে সঠিক ফোন নম্বর লিখুন (যেমন 017xxxxxxxx)।'
+            : 'Please enter a valid phone number above to send SMS.',
+      });
+      receiptPhoneInputRef.current?.focus();
+      return;
+    }
     const lockId = savedReceipt.payment.id;
     if (hasSmsBeenSentForId(lockId) || !tryAcquireSmsLock(lockId)) {
       setSmsSentLocked(true);
@@ -137,11 +155,14 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       return;
     }
     setSendingSms(true);
-    setSmsStatusMessage(null);
+    setSmsStatusMessage({
+      ok: true,
+      text: lang === 'bn' ? 'SMS পাঠানো হচ্ছে...' : 'Sending SMS...',
+    });
     try {
-      const res = await sendTextBeeSms(receiptPhone.trim(), savedReceipt.receiptText, lang);
+      const res = await sendTextBeeSms(livePhone, savedReceipt.receiptText, lang);
       if (res.ok) {
-        markSmsSentForId(lockId, receiptPhone.trim());
+        markSmsSentForId(lockId, livePhone);
         setSmsSentLocked(true);
         setSmsStatusMessage({ ok: true, text: t.textBeeSmsSentSuccess });
       } else {
@@ -175,7 +196,14 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   }, [target]);
 
   useEffect(() => {
-    if (!target) return;
+    if (!target) {
+      lastOpenedTargetRef.current = null;
+      return;
+    }
+    if (lastOpenedTargetRef.current === target) {
+      return;
+    }
+    lastOpenedTargetRef.current = target;
     setPhone(target.workerPhone || '');
     const due = Math.max(0, Math.round((target.totalEarned - target.totalPaid) * 100) / 100);
     setAmountStr(due > 0 ? String(due) : '');
@@ -325,7 +353,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           : `Adv: ${formatCleanNumber(Math.abs(parsedEffectiveDue))}Tk`
       );
     }
-    const baseNote = note.trim();
+    const baseNote = (noteInputRef.current?.value ?? note).trim();
+    const livePhone = (payPhoneInputRef.current?.value ?? phone).trim();
     const combinedNote = [baseNote, summaryTags.join(' | ')]
       .filter(Boolean)
       .join(' · ')
@@ -337,7 +366,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       const payment = await onSubmitPayment({
         workerKey: target.workerKey,
         workerName: target.workerName,
-        workerPhone: phone.trim(),
+        workerPhone: livePhone,
         amount: netPayable,
         paymentDate,
         method: 'cash',
@@ -365,39 +394,49 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         workItems,
         lang,
       });
+      const effectivePhone = (livePhone || payment.workerPhone || '').trim();
       setSavedReceipt({ payment, receiptText, remainingDue, workItems });
-      setReceiptPhone(payment.workerPhone);
+      setReceiptPhone(effectivePhone);
 
-      if (
-        sendTextBeeSmsChecked &&
-        payment.workerPhone.trim() &&
-        tryAcquireSmsLock(payment.id)
-      ) {
-        setSendingSms(true);
-        setSmsStatusMessage(null);
-        void sendTextBeeSms(payment.workerPhone.trim(), receiptText, lang)
-          .then((res) => {
-            if (res.ok) {
-              markSmsSentForId(payment.id, payment.workerPhone.trim());
-              setSmsSentLocked(true);
-            }
-            setSmsStatusMessage({
-              ok: res.ok,
-              text: res.ok
-                ? t.textBeeSmsSentSuccess
-                : res.error || (lang === 'bn' ? 'SMS পাঠানো যায়নি।' : 'Failed to send SMS'),
-            });
-          })
-          .catch((err) => {
-            setSmsStatusMessage({
-              ok: false,
-              text: err instanceof Error ? err.message : 'SMS Error',
-            });
-          })
-          .finally(() => {
-            releaseSmsLock(payment.id);
-            setSendingSms(false);
+      if (sendTextBeeSmsChecked) {
+        if (!effectivePhone) {
+          setSmsStatusMessage({
+            ok: false,
+            text:
+              lang === 'bn'
+                ? 'ফোন নম্বর দেওয়া হয়নি, তাই SMS পাঠানো যায়নি। নিচে ফোন নম্বর লিখে "SMS পাঠান" বাটনে চাপুন।'
+                : 'No phone number provided, so SMS was not sent. Enter a number below and tap Send SMS.',
           });
+        } else if (tryAcquireSmsLock(payment.id)) {
+          setSendingSms(true);
+          setSmsStatusMessage({
+            ok: true,
+            text: lang === 'bn' ? 'SMS পাঠানো হচ্ছে...' : 'Sending SMS...',
+          });
+          void sendTextBeeSms(effectivePhone, receiptText, lang)
+            .then((res) => {
+              if (res.ok) {
+                markSmsSentForId(payment.id, effectivePhone);
+                setSmsSentLocked(true);
+              }
+              setSmsStatusMessage({
+                ok: res.ok,
+                text: res.ok
+                  ? t.textBeeSmsSentSuccess
+                  : res.error || (lang === 'bn' ? 'SMS পাঠানো যায়নি।' : 'Failed to send SMS'),
+              });
+            })
+            .catch((err) => {
+              setSmsStatusMessage({
+                ok: false,
+                text: err instanceof Error ? err.message : 'SMS Error',
+              });
+            })
+            .finally(() => {
+              releaseSmsLock(payment.id);
+              setSendingSms(false);
+            });
+        }
       }
     } finally {
       setSubmitting(false);
@@ -489,10 +528,22 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                     {t.phoneLabel} (SMS: 017xxxxxxxx)
                   </label>
                   <input
+                    ref={receiptPhoneInputRef}
                     id="receipt-phone-input"
                     type="tel"
+                    inputMode="tel"
                     maxLength={40}
                     value={receiptPhone}
+                    onInput={(e) => setReceiptPhone(e.currentTarget.value)}
+                    onCompositionEnd={(e) => setReceiptPhone(e.currentTarget.value)}
+                    onPaste={() => {
+                      window.setTimeout(() => {
+                        if (receiptPhoneInputRef.current) {
+                          setReceiptPhone(receiptPhoneInputRef.current.value);
+                        }
+                      }, 0);
+                    }}
+                    onBlur={(e) => setReceiptPhone(e.currentTarget.value)}
                     onChange={(e) => setReceiptPhone(e.target.value)}
                     placeholder={t.phonePlaceholder}
                     className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 tabular-nums"
@@ -522,7 +573,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                   <button
                     type="button"
                     onClick={() => void handleSendTextBeeSmsNow()}
-                    disabled={sendingSms || smsSentLocked || !receiptPhone.trim()}
+                    disabled={sendingSms || smsSentLocked}
                     title={
                       smsSentLocked
                         ? lang === 'bn'
@@ -587,7 +638,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                 onClick={onClose}
                 className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
               >
-                OK
+                {lang === 'bn' ? 'ঠিক আছে' : 'OK'}
               </button>
             </div>
           ) : (
@@ -789,10 +840,22 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                     {t.phoneLabel} (SMS)
                   </label>
                   <input
+                    ref={payPhoneInputRef}
                     id="pay-phone-input"
                     type="tel"
+                    inputMode="tel"
                     maxLength={40}
                     value={phone}
+                    onInput={(e) => setPhone(e.currentTarget.value)}
+                    onCompositionEnd={(e) => setPhone(e.currentTarget.value)}
+                    onPaste={() => {
+                      window.setTimeout(() => {
+                        if (payPhoneInputRef.current) {
+                          setPhone(payPhoneInputRef.current.value);
+                        }
+                      }, 0);
+                    }}
+                    onBlur={(e) => setPhone(e.currentTarget.value)}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder={t.phonePlaceholder}
                     className="w-full h-11 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 tabular-nums"
