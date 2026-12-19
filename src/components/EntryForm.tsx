@@ -31,10 +31,27 @@ export const EntryForm: React.FC<EntryFormProps> = ({
   const [keepNumbers, setKeepNumbers] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [showBnKeyboard, setShowBnKeyboard] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [errorKind, setErrorKind] = useState<'name' | 'numbers' | null>(null);
 
   const nameInputRef = useRef<HTMLInputElement>(null);
   const qty1InputRef = useRef<HTMLInputElement>(null);
+  const qty2InputRef = useRef<HTMLInputElement>(null);
+  const isComposingRef = useRef(false);
+
+  const setNameEverywhere = (nextVal: string) => {
+    setName(nextVal);
+    if (nameInputRef.current && nameInputRef.current.value !== nextVal) {
+      nameInputRef.current.value = nextVal;
+    }
+    if (errorKind && nextVal.trim()) {
+      setErrorKind(null);
+    }
+  };
+
+  const readLiveName = () => {
+    const domVal = nameInputRef.current?.value;
+    return typeof domVal === 'string' ? domVal : name;
+  };
 
   const wheelQty1 = useMemo(() => {
     const n = Number(qty1Raw);
@@ -58,35 +75,41 @@ export const EntryForm: React.FC<EntryFormProps> = ({
   }, [qty1Raw, qty2Raw, rate]);
 
   const handleSelectSavedName = (savedName: string) => {
-    setName(savedName);
-    if (error) setError(null);
+    setNameEverywhere(savedName);
+    if (errorKind) setErrorKind(null);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
-    const cleanName = name.trim();
-    const q1 = Number(qty1Raw);
-    const q2 = Number(qty2Raw);
+    const rawLiveName = readLiveName();
+    if (rawLiveName !== name) {
+      setName(rawLiveName);
+    }
+    const cleanName = rawLiveName.trim();
+    const rawQ1 = normalizeNumericInput(qty1InputRef.current?.value ?? qty1Raw);
+    const rawQ2 = normalizeNumericInput(qty2InputRef.current?.value ?? qty2Raw);
+    const q1 = Number(rawQ1);
+    const q2 = Number(rawQ2);
 
     if (!cleanName) {
-      setError(t.validationName);
+      setErrorKind('name');
       nameInputRef.current?.focus();
       return;
     }
     if (!(Number.isFinite(q1) && q1 > 0 && q1 <= 1000000 && Number.isFinite(q2) && q2 > 0 && q2 <= 1000000)) {
-      setError(t.validationNumbers);
+      setErrorKind('numbers');
       if (inputMode === 'keypad') qty1InputRef.current?.focus();
       return;
     }
 
-    setError(null);
+    setErrorKind(null);
     setSubmitting(true);
     try {
       await onAddEntry(cleanName, q1, q2);
 
       if (!keepName) {
-        setName('');
+        setNameEverywhere('');
       }
       if (!keepNumbers) {
         setQty1Raw('');
@@ -167,28 +190,57 @@ export const EntryForm: React.FC<EntryFormProps> = ({
             id="entry-name-input"
             type="text"
             inputMode="text"
-            lang="bn"
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
+            enterKeyHint="done"
             maxLength={120}
-            value={name}
+            defaultValue={name}
+            onCompositionStart={() => {
+              isComposingRef.current = true;
+            }}
+            onCompositionEnd={(e) => {
+              isComposingRef.current = false;
+              const nextVal = e.currentTarget.value;
+              setName(nextVal);
+              if (errorKind && nextVal.trim()) setErrorKind(null);
+            }}
+            onInput={(e) => {
+              const nextVal = e.currentTarget.value;
+              if (!isComposingRef.current) {
+                setName(nextVal);
+              }
+              if (errorKind && nextVal.trim()) setErrorKind(null);
+            }}
             onChange={(e) => {
-              setName(e.target.value);
-              if (error) setError(null);
+              const nextVal = e.target.value;
+              if (!isComposingRef.current) {
+                setName(nextVal);
+              }
+              if (errorKind && nextVal.trim()) setErrorKind(null);
+            }}
+            onPaste={() => {
+              window.setTimeout(() => {
+                const pastedVal = nameInputRef.current?.value ?? '';
+                setName(pastedVal);
+                if (errorKind && pastedVal.trim()) setErrorKind(null);
+              }, 0);
+            }}
+            onBlur={(e) => {
+              isComposingRef.current = false;
+              const blurredVal = e.currentTarget.value;
+              setName(blurredVal);
+              if (errorKind && blurredVal.trim()) setErrorKind(null);
             }}
             placeholder={t.namePlaceholder}
-            autoComplete="off"
             className="w-full h-11 px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-semibold text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-orange-600/20 focus:border-orange-600 transition-colors"
           />
           {showBnKeyboard && (
             <BengaliSoftKeyboard
               onInsert={(ch) => {
-                setName((prev) => `${prev}${ch}`);
-                if (error) setError(null);
+                const current = readLiveName();
+                setNameEverywhere(`${current}${ch}`);
               }}
               onBackspace={() => {
-                setName((prev) => Array.from(prev).slice(0, -1).join(''));
+                const current = readLiveName();
+                setNameEverywhere(Array.from(current).slice(0, -1).join(''));
               }}
               onClose={() => setShowBnKeyboard(false)}
             />
@@ -229,11 +281,11 @@ export const EntryForm: React.FC<EntryFormProps> = ({
               qty2={wheelQty2}
               onChangeQty1={(val) => {
                 setQty1Raw(formatCleanNumber(val).replace(/,/g, ''));
-                if (error) setError(null);
+                if (errorKind) setErrorKind(null);
               }}
               onChangeQty2={(val) => {
                 setQty2Raw(formatCleanNumber(val).replace(/,/g, ''));
-                if (error) setError(null);
+                if (errorKind) setErrorKind(null);
               }}
               t={t}
             />
@@ -269,7 +321,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
                 value={qty1Raw}
                 onChange={(e) => {
                   setQty1Raw(normalizeNumericInput(e.target.value));
-                  if (error) setError(null);
+                  if (errorKind) setErrorKind(null);
                 }}
                 placeholder={t.qty1Placeholder}
                 autoComplete="off"
@@ -292,13 +344,14 @@ export const EntryForm: React.FC<EntryFormProps> = ({
                 {t.qty2Label}
               </label>
               <input
+                ref={qty2InputRef}
                 id="entry-qty2-input"
                 type="text"
                 inputMode="decimal"
                 value={qty2Raw}
                 onChange={(e) => {
                   setQty2Raw(normalizeNumericInput(e.target.value));
-                  if (error) setError(null);
+                  if (errorKind) setErrorKind(null);
                 }}
                 placeholder={t.qty2Placeholder}
                 autoComplete="off"
@@ -359,9 +412,9 @@ export const EntryForm: React.FC<EntryFormProps> = ({
           )}
         </div>
 
-        {error && (
+        {errorKind && (
           <p role="alert" className="text-xs font-medium text-red-700 dark:text-red-400">
-            {error}
+            {errorKind === 'name' ? t.validationName : t.validationNumbers}
           </p>
         )}
       </form>

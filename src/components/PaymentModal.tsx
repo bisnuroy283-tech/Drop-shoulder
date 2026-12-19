@@ -85,6 +85,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const [paymentDate, setPaymentDate] = useState(() => getTodayIsoDate());
   const [note, setNote] = useState('');
   const [showBnNoteKb, setShowBnNoteKb] = useState(false);
+  const noteInputRef = React.useRef<HTMLInputElement>(null);
   const [selectedEntryIds, setSelectedEntryIds] = useState<string[]>([]);
   const [deductedEntryIds, setDeductedEntryIds] = useState<string[]>([]);
   const [postToTelegram, setPostToTelegram] = useState(canPostTelegram);
@@ -948,23 +949,34 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                   </button>
                 </div>
                 <input
+                  ref={noteInputRef}
                   id="pay-note-input"
                   type="text"
                   inputMode="text"
-                  lang="bn"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
+                  enterKeyHint="done"
                   maxLength={240}
                   value={note}
+                  onInput={(e) => setNote(e.currentTarget.value)}
+                  onCompositionEnd={(e) => setNote(e.currentTarget.value)}
+                  onPaste={() => {
+                    window.setTimeout(() => {
+                      if (noteInputRef.current) setNote(noteInputRef.current.value);
+                    }, 0);
+                  }}
                   onChange={(e) => setNote(e.target.value)}
                   placeholder={t.paymentNotePlaceholder}
                   className="w-full h-11 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100"
                 />
                 {showBnNoteKb && (
                   <BengaliSoftKeyboard
-                    onInsert={(ch) => setNote((prev) => `${prev}${ch}`)}
-                    onBackspace={() => setNote((prev) => Array.from(prev).slice(0, -1).join(''))}
+                    onInsert={(ch) => setNote((prev) => `${noteInputRef.current?.value ?? prev}${ch}`)}
+                    onBackspace={() =>
+                      setNote((prev) =>
+                        Array.from(noteInputRef.current?.value ?? prev)
+                          .slice(0, -1)
+                          .join('')
+                      )
+                    }
                     onClose={() => setShowBnNoteKb(false)}
                   />
                 )}

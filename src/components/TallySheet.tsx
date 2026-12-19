@@ -239,7 +239,10 @@ export const TallySheet: React.FC<TallySheetProps> = ({
             />
             <input
               type="text"
+              inputMode="text"
               value={searchQuery}
+              onInput={(e) => onSearchChange(e.currentTarget.value)}
+              onCompositionEnd={(e) => onSearchChange(e.currentTarget.value)}
               onChange={(e) => onSearchChange(e.target.value)}
               placeholder={t.searchPlaceholder}
               className="w-full h-11 pl-10 pr-9 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-orange-600/20 focus:border-orange-600 transition-colors"
@@ -326,8 +329,11 @@ export const TallySheet: React.FC<TallySheetProps> = ({
                       <td className="py-2.5 px-2">
                         <input
                           type="text"
+                          inputMode="text"
                           value={editName}
                           maxLength={120}
+                          onInput={(e) => setEditName(e.currentTarget.value)}
+                          onCompositionEnd={(e) => setEditName(e.currentTarget.value)}
                           onChange={(e) => setEditName(e.target.value)}
                           className="w-full h-9 px-2.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-900 dark:text-slate-100"
                         />

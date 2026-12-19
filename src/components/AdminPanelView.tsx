@@ -491,11 +491,10 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                 <input
                   type="text"
                   inputMode="text"
-                  lang="bn"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
+                  enterKeyHint="next"
                   value={newName}
+                  onInput={(e) => setNewName(e.currentTarget.value)}
+                  onCompositionEnd={(e) => setNewName(e.currentTarget.value)}
                   onChange={(e) => setNewName(e.target.value)}
                   placeholder={lang === 'bn' ? 'শ্রমিকের নাম লিখুন' : 'Worker name'}
                   required
@@ -524,11 +523,10 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                 <input
                   type="text"
                   inputMode="text"
-                  lang="bn"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
+                  enterKeyHint="done"
                   value={newAddress}
+                  onInput={(e) => setNewAddress(e.currentTarget.value)}
+                  onCompositionEnd={(e) => setNewAddress(e.currentTarget.value)}
                   onChange={(e) => setNewAddress(e.target.value)}
                   placeholder={lang === 'bn' ? 'গ্রাম / বাসার ঠিকানা' : 'Address / Village'}
                   className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
