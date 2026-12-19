@@ -90,6 +90,7 @@ export function entriesToReceiptWorkItems(
 export function buildPaymentReceiptText(params: {
   workerName: string;
   amount: number;
+  deductionAmount?: number;
   paymentDate?: string;
   method?: PaymentMethod;
   note?: string;
@@ -99,19 +100,54 @@ export function buildPaymentReceiptText(params: {
   workItems?: ReceiptWorkItem[];
   lang: Language;
 }): string {
-  const { workerName, amount, workItems = [], lang } = params;
+  const {
+    workerName,
+    amount,
+    deductionAmount = 0,
+    remainingDue,
+    workItems = [],
+    lang,
+  } = params;
   const amountText = formatCleanNumber(amount);
   const totalBricks = workItems.reduce((sum, item) => sum + item.totalBricks, 0);
+  const hasDeduction = Number.isFinite(deductionAmount) && deductionAmount > 0;
+  const hasDue = typeof remainingDue === 'number' && Number.isFinite(remainingDue);
 
   if (lang === 'bn') {
-    return totalBricks > 0
-      ? `নাম: ${workerName}, ${formatCleanNumber(totalBricks)} ইটের জন্য ${amountText} টাকা পেমেন্ট করা হয়েছে।`
-      : `নাম: ${workerName}, ${amountText} টাকা পেমেন্ট করা হয়েছে।`;
+    const parts = [
+      totalBricks > 0
+        ? `নাম: ${workerName}, ${formatCleanNumber(totalBricks)} ইটের জন্য ${amountText} টাকা পেমেন্ট করা হয়েছে।`
+        : `নাম: ${workerName}, ${amountText} টাকা পেমেন্ট করা হয়েছে।`,
+    ];
+    if (hasDeduction) {
+      parts.push(`মাইনাস: ${formatCleanNumber(deductionAmount)} টাকা।`);
+    }
+    if (hasDue) {
+      if (remainingDue < 0) {
+        parts.push(`অগ্রিম: ${formatCleanNumber(Math.abs(remainingDue))} টাকা।`);
+      } else {
+        parts.push(`বাকি: ${formatCleanNumber(remainingDue)} টাকা।`);
+      }
+    }
+    return parts.join(' ');
   }
 
-  return totalBricks > 0
-    ? `Name: ${workerName}, Paid ${amountText} Tk for ${formatCleanNumber(totalBricks)} bricks.`
-    : `Name: ${workerName}, Paid ${amountText} Tk.`;
+  const parts = [
+    totalBricks > 0
+      ? `Name: ${workerName}, Paid ${amountText} Tk for ${formatCleanNumber(totalBricks)} bricks.`
+      : `Name: ${workerName}, Paid ${amountText} Tk.`,
+  ];
+  if (hasDeduction) {
+    parts.push(`Minus: ${formatCleanNumber(deductionAmount)} Tk.`);
+  }
+  if (hasDue) {
+    if (remainingDue < 0) {
+      parts.push(`Advance: ${formatCleanNumber(Math.abs(remainingDue))} Tk.`);
+    } else {
+      parts.push(`Due: ${formatCleanNumber(remainingDue)} Tk.`);
+    }
+  }
+  return parts.join(' ');
 }
 
 export async function triggerDevicePaymentNotification(

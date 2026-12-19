@@ -959,6 +959,8 @@ export default function App() {
     workItems: ReceiptWorkItem[];
     selectedEntryIds?: string[];
     postToTelegram?: boolean;
+    deductionAmount?: number;
+    remainingDueOverride?: number;
   }): Promise<PaymentRecord> => {
     let savedPayment: PaymentRecord;
     if (isUsingOffline) {
@@ -980,8 +982,17 @@ export default function App() {
 
     const totalPaidAfter =
       Math.round((params.totalPaidBefore + savedPayment.amount) * 100) / 100;
-    const remainingDue =
+    const autoRemainingDue =
       Math.round((params.totalEarned - totalPaidAfter) * 100) / 100;
+    const remainingDue =
+      typeof params.remainingDueOverride === 'number' &&
+      Number.isFinite(params.remainingDueOverride)
+        ? Math.round(params.remainingDueOverride * 100) / 100
+        : autoRemainingDue;
+    const deductionAmount =
+      typeof params.deductionAmount === 'number' && params.deductionAmount > 0
+        ? Math.round(params.deductionAmount * 100) / 100
+        : 0;
 
     if (params.postToTelegram) {
       void enqueueAndFlushTelegram({
@@ -1007,6 +1018,7 @@ export default function App() {
     const smsText = buildPaymentReceiptText({
       workerName: savedPayment.workerName,
       amount: savedPayment.amount,
+      deductionAmount,
       paymentDate: savedPayment.paymentDate,
       method: savedPayment.method,
       note: savedPayment.note,

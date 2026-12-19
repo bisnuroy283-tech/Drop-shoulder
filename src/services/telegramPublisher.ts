@@ -207,6 +207,61 @@ export async function publishPdfToTelegramChannel(params: {
   }
 }
 
+export async function publishPhotoToTelegramChannel(params: {
+  idempotencyKey: string;
+  photoBase64: string;
+  fileName: string;
+}): Promise<TelegramPublishResult> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return {
+      ok: false,
+      code: 'OFFLINE_NETWORK',
+      error: 'Offline',
+    };
+  }
+
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    return {
+      ok: false,
+      code: 'NOT_SIGNED_IN',
+      error: 'Sign in with Google to send photos to Telegram.',
+    };
+  }
+
+  try {
+    const idToken = await currentUser.getIdToken();
+    const resp = await fetch('/api/telegram-send-photo', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        idempotencyKey: params.idempotencyKey,
+        fileName: params.fileName,
+        photoBase64: params.photoBase64,
+      }),
+    });
+
+    const data = (await resp.json().catch(() => null)) as TelegramPublishResult | null;
+    if (!data) {
+      return {
+        ok: false,
+        code: 'TELEGRAM_BAD_RESPONSE',
+        error: `HTTP ${resp.status}`,
+      };
+    }
+    return data;
+  } catch (err) {
+    return {
+      ok: false,
+      code: 'TELEGRAM_NETWORK_ERROR',
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
 export async function publishToTelegramChannel(
   payload: TelegramPublishPayload
 ): Promise<TelegramPublishResult> {
@@ -222,7 +277,7 @@ export async function publishToTelegramChannel(
     return {
       ok: false,
       code: 'NOT_SIGNED_IN',
-      error: 'Sign in with Google to publish PDFs to Telegram.',
+      error: 'Sign in with Google to publish photos to Telegram.',
     };
   }
 
@@ -292,16 +347,26 @@ export async function publishToTelegramChannel(
       });
     }
 
-    return await publishPdfToTelegramChannel({
+    const singlePhotoDataUrl = generatedPdf.pageDataUrls[0];
+    if (!singlePhotoDataUrl) {
+      return {
+        ok: false,
+        code: 'TELEGRAM_PHOTO_ERROR',
+        error: 'No rendered photo available to send.',
+      };
+    }
+
+    const photoFileName = generatedPdf.fileName.replace(/\.pdf$/i, '.jpg');
+    return await publishPhotoToTelegramChannel({
       idempotencyKey: payload.idempotencyKey,
-      blob: generatedPdf.blob,
-      fileName: generatedPdf.fileName,
+      photoBase64: singlePhotoDataUrl,
+      fileName: photoFileName,
     });
   } catch (err) {
     return {
       ok: false,
-      code: 'TELEGRAM_PDF_ERROR',
-      error: err instanceof Error ? err.message : 'PDF generation error',
+      code: 'TELEGRAM_PHOTO_ERROR',
+      error: err instanceof Error ? err.message : 'Photo generation error',
     };
   } finally {
     if (generatedPdf) {
@@ -499,29 +564,29 @@ export function formatTelegramStatusMessage(
 ): string {
   if (result.ok) {
     return lang === 'bn'
-      ? 'সেভ হয়েছে এবং Telegram চ্যানেলে সরাসরি PDF পাঠানো হয়েছে!'
-      : 'Saved and PDF sent directly to Telegram channel!';
+      ? 'সেভ হয়েছে এবং Telegram চ্যানেলে সরাসরি ফটো পাঠানো হয়েছে!'
+      : 'Saved and single photo sent directly to Telegram channel!';
   }
 
   if (result.code === 'OFFLINE_QUEUED' || result.code === 'OFFLINE_NETWORK') {
     return lang === 'bn'
-      ? 'অফলাইনে সেভ হয়েছে — ইন্টারনেট পেলে স্বয়ংক্রিয়ভাবে Telegram-এ PDF চলে যাবে।'
-      : 'Saved offline — PDF will auto-send to Telegram when internet reconnects.';
+      ? 'অফলাইনে সেভ হয়েছে — ইন্টারনেট পেলে স্বয়ংক্রিয়ভাবে Telegram-এ ফটো চলে যাবে।'
+      : 'Saved offline — photo will auto-send to Telegram when internet reconnects.';
   }
 
   if (result.code === 'TELEGRAM_NOT_CONFIGURED') {
     return lang === 'bn'
-      ? 'সেভ হয়েছে (Telegram-এ PDF পাঠাতে সার্ভার Secrets-এ TELEGRAM_BOT_TOKEN ও TELEGRAM_CHANNEL_ID দিন)।'
-      : 'Saved (set TELEGRAM_BOT_TOKEN and TELEGRAM_CHANNEL_ID in server Secrets to send PDFs to Telegram).';
+      ? 'সেভ হয়েছে (Telegram-এ ফটো পাঠাতে সার্ভার Secrets-এ TELEGRAM_BOT_TOKEN ও TELEGRAM_CHANNEL_ID দিন)।'
+      : 'Saved (set TELEGRAM_BOT_TOKEN and TELEGRAM_CHANNEL_ID in server Secrets to send photos to Telegram).';
   }
 
   if (result.code === 'NOT_SIGNED_IN' || result.code === 'UNAUTHORIZED') {
     return lang === 'bn'
-      ? 'সেভ হয়েছে (Telegram চ্যানেলে PDF পাঠাতে গুগল অ্যাকাউন্ট দিয়ে সাইন-ইন থাকতে হবে)।'
-      : 'Saved (sign in with Google to send queued PDFs to Telegram).';
+      ? 'সেভ হয়েছে (Telegram চ্যানেলে ফটো পাঠাতে গুগল অ্যাকাউন্ট দিয়ে সাইন-ইন থাকতে হবে)।'
+      : 'Saved (sign in with Google to send queued photos to Telegram).';
   }
 
   return lang === 'bn'
-    ? `সেভ হয়েছে (Telegram PDF রেসপন্স: ${result.error || result.code || 'Error'})`
-    : `Saved (Telegram PDF response: ${result.error || result.code || 'Error'})`;
+    ? `সেভ হয়েছে (Telegram ফটো রেসপন্স: ${result.error || result.code || 'Error'})`
+    : `Saved (Telegram photo response: ${result.error || result.code || 'Error'})`;
 }

@@ -5,6 +5,8 @@ import {
   Check,
   FileDown,
   MessageSquare,
+  Minus,
+  RotateCcw,
   Wallet,
   X,
 } from 'lucide-react';
@@ -58,6 +60,8 @@ interface PaymentModalProps {
     workItems: ReceiptWorkItem[];
     selectedEntryIds: string[];
     postToTelegram?: boolean;
+    deductionAmount?: number;
+    remainingDueOverride?: number;
   }) => Promise<PaymentRecord>;
   t: TranslationStrings;
 }
@@ -74,9 +78,12 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const { generateAndOpenPdf } = usePdfViewer();
   const [phone, setPhone] = useState('');
   const [amountStr, setAmountStr] = useState('');
+  const [deductionStr, setDeductionStr] = useState('');
+  const [dueOverrideStr, setDueOverrideStr] = useState<string | null>(null);
   const [paymentDate, setPaymentDate] = useState(() => getTodayIsoDate());
   const [note, setNote] = useState('');
   const [selectedEntryIds, setSelectedEntryIds] = useState<string[]>([]);
+  const [deductedEntryIds, setDeductedEntryIds] = useState<string[]>([]);
   const [postToTelegram, setPostToTelegram] = useState(canPostTelegram);
   const [sendTextBeeSmsChecked, setSendTextBeeSmsChecked] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -136,6 +143,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     setPhone(target.workerPhone || '');
     const due = Math.max(0, Math.round((target.totalEarned - target.totalPaid) * 100) / 100);
     setAmountStr(due > 0 ? String(due) : '');
+    setDeductionStr('');
+    setDueOverrideStr(null);
     setPaymentDate(getTodayIsoDate());
     setNote('');
     const unpaidIds = target.workerEntries
@@ -144,6 +153,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     setSelectedEntryIds(
       unpaidIds.length > 0 ? unpaidIds : target.workerEntries.map((e) => e.id)
     );
+    setDeductedEntryIds([]);
     setPostToTelegram(canPostTelegram);
     setValidationError(null);
     setSavedReceipt(null);
@@ -153,10 +163,16 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   }, [target, alreadyPaidEntryIds, canPostTelegram]);
 
   const selectedIdSet = useMemo(() => new Set(selectedEntryIds), [selectedEntryIds]);
+  const deductedIdSet = useMemo(() => new Set(deductedEntryIds), [deductedEntryIds]);
 
   const selectedEntries = useMemo(
     () => sortedEntries.filter((e) => selectedIdSet.has(e.id)),
     [sortedEntries, selectedIdSet]
+  );
+
+  const deductedEntries = useMemo(
+    () => sortedEntries.filter((e) => deductedIdSet.has(e.id)),
+    [sortedEntries, deductedIdSet]
   );
 
   const selectedTotalBricks = useMemo(
@@ -172,6 +188,14 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     [selectedEntries]
   );
 
+  const deductedEntriesAmount = useMemo(
+    () =>
+      Math.round(
+        deductedEntries.reduce((sum, e) => sum + e.totalAmount, 0) * 100
+      ) / 100,
+    [deductedEntries]
+  );
+
   if (!target) return null;
 
   const todayIso = getTodayIsoDate();
@@ -182,8 +206,35 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     Math.round((target.totalEarned - target.totalPaid) * 100) / 100
   );
 
+  const parsedGrossAmount = Number.isFinite(Number(amountStr))
+    ? Math.max(0, Number(amountStr))
+    : 0;
+  const parsedCustomDeduction = Number.isFinite(Number(deductionStr))
+    ? Math.abs(Number(deductionStr))
+    : 0;
+  const totalDeduction =
+    Math.round((deductedEntriesAmount + parsedCustomDeduction) * 100) / 100;
+  const netPayable =
+    Math.round(Math.max(0, parsedGrossAmount - totalDeduction) * 100) / 100;
+  const autoRemainingDue =
+    Math.round((currentDue - netPayable - totalDeduction) * 100) / 100;
+  const effectiveDueDisplay =
+    dueOverrideStr !== null
+      ? dueOverrideStr
+      : String(autoRemainingDue > 0 ? autoRemainingDue : 0);
+  const parsedEffectiveDue =
+    dueOverrideStr !== null && dueOverrideStr.trim() !== '' && Number.isFinite(Number(dueOverrideStr))
+      ? Math.round(Number(dueOverrideStr) * 100) / 100
+      : autoRemainingDue;
+
   const toggleEntry = (id: string) => {
     setSelectedEntryIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const toggleDeductedEntry = (id: string) => {
+    setDeductedEntryIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
     );
   };
@@ -201,17 +252,48 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
-    const amount = Number(amountStr);
-    if (!Number.isFinite(amount) || amount <= 0) {
-      setValidationError(t.validationPaymentAmount);
+    if (!Number.isFinite(netPayable) || netPayable <= 0) {
+      setValidationError(
+        totalDeduction > 0
+          ? lang === 'bn'
+            ? 'মাইনাস বাদ দেওয়ার পর পরিশোধের টাকা ০ এর বেশি হতে হবে।'
+            : 'Net payable amount after minus must be greater than 0.'
+          : t.validationPaymentAmount
+      );
       return;
     }
 
     const workItems = entriesToReceiptWorkItems(
-      selectedEntries,
+      selectedEntries.filter((entry) => !deductedIdSet.has(entry.id)),
       target.sheetTitleById,
       t.sheetTitle
     );
+    const activeSelectedIds = selectedEntryIds.filter((id) => !deductedIdSet.has(id));
+
+    const summaryTags: string[] = [];
+    if (totalDeduction > 0) {
+      summaryTags.push(
+        lang === 'bn'
+          ? `মাইনাস: ${formatCleanNumber(totalDeduction)}৳`
+          : `Minus: ${formatCleanNumber(totalDeduction)}Tk`
+      );
+    }
+    if (parsedEffectiveDue !== 0) {
+      summaryTags.push(
+        parsedEffectiveDue > 0
+          ? lang === 'bn'
+            ? `বাকি: ${formatCleanNumber(parsedEffectiveDue)}৳`
+            : `Due: ${formatCleanNumber(parsedEffectiveDue)}Tk`
+          : lang === 'bn'
+          ? `অগ্রিম: ${formatCleanNumber(Math.abs(parsedEffectiveDue))}৳`
+          : `Adv: ${formatCleanNumber(Math.abs(parsedEffectiveDue))}Tk`
+      );
+    }
+    const baseNote = note.trim();
+    const combinedNote = [baseNote, summaryTags.join(' | ')]
+      .filter(Boolean)
+      .join(' · ')
+      .slice(0, 240);
 
     setValidationError(null);
     setSubmitting(true);
@@ -220,21 +302,24 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         workerKey: target.workerKey,
         workerName: target.workerName,
         workerPhone: phone.trim(),
-        amount,
+        amount: netPayable,
         paymentDate,
         method: 'cash',
-        note: note.trim(),
+        note: combinedNote,
         totalEarned: target.totalEarned,
         totalPaidBefore: target.totalPaid,
         workItems,
-        selectedEntryIds,
+        selectedEntryIds: activeSelectedIds,
         postToTelegram: canPostTelegram && postToTelegram,
+        deductionAmount: totalDeduction,
+        remainingDueOverride: parsedEffectiveDue,
       });
       const totalPaidAfter = Math.round((target.totalPaid + payment.amount) * 100) / 100;
-      const remainingDue = Math.round((target.totalEarned - totalPaidAfter) * 100) / 100;
+      const remainingDue = parsedEffectiveDue;
       const receiptText = buildPaymentReceiptText({
         workerName: payment.workerName,
         amount: payment.amount,
+        deductionAmount: totalDeduction,
         paymentDate: payment.paymentDate,
         method: 'cash',
         note: payment.note,
@@ -482,46 +567,152 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                 </span>
               </div>
 
-              {/* Amount + Quick Fill */}
-              <div>
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
-                  <label
-                    htmlFor="pay-amount-input"
-                    className="text-xs font-semibold text-slate-700 dark:text-slate-300"
-                  >
-                    {t.paymentAmountLabel}
-                  </label>
-                  <div className="flex flex-wrap items-center gap-3">
-                    {selectedTotalAmount > 0 && selectedTotalAmount !== currentDue && (
-                      <button
-                        type="button"
-                        onClick={() => setAmountStr(String(selectedTotalAmount))}
-                        className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+              {/* Amount + Minus / Deduction + Editable Remaining Due (বাকি) */}
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-1 mb-1.5">
+                      <label
+                        htmlFor="pay-amount-input"
+                        className="text-xs font-semibold text-slate-700 dark:text-slate-300"
                       >
-                        {t.fillSelectedAmount}: {formatCleanNumber(selectedTotalAmount)} {t.currencyShort}
-                      </button>
-                    )}
-                    {currentDue > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setAmountStr(String(currentDue))}
-                        className="text-[11px] font-semibold text-orange-700 dark:text-orange-400 hover:underline cursor-pointer"
+                        {t.paymentAmountLabel}
+                      </label>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {selectedTotalAmount > 0 && selectedTotalAmount !== currentDue && (
+                          <button
+                            type="button"
+                            onClick={() => setAmountStr(String(selectedTotalAmount))}
+                            className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+                          >
+                            {t.fillSelectedAmount}
+                          </button>
+                        )}
+                        {currentDue > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setAmountStr(String(currentDue))}
+                            className="text-[11px] font-semibold text-orange-700 dark:text-orange-400 hover:underline cursor-pointer"
+                          >
+                            {t.fullDueButton}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <input
+                      id="pay-amount-input"
+                      type="text"
+                      inputMode="decimal"
+                      value={amountStr}
+                      onChange={(e) =>
+                        setAmountStr(normalizeNumericInput(e.target.value.replace(/^-/, '')))
+                      }
+                      placeholder="1000"
+                      autoFocus
+                      className="w-full h-11 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono tabular-nums text-base font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between gap-1 mb-1.5">
+                      <label
+                        htmlFor="pay-minus-input"
+                        className="text-xs font-semibold text-rose-700 dark:text-rose-400 inline-flex items-center gap-1"
                       >
-                        {t.fullDueButton}: {formatCleanNumber(currentDue)} {t.currencyShort}
-                      </button>
-                    )}
+                        <Minus className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>{lang === 'bn' ? 'মাইনাস / কর্তন (টাকা)' : 'Minus / Deduction (Tk)'}</span>
+                      </label>
+                      {(deductionStr || deductedEntryIds.length > 0) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDeductionStr('');
+                            setDeductedEntryIds([]);
+                          }}
+                          className="text-[11px] font-semibold text-slate-500 hover:text-rose-600 inline-flex items-center gap-0.5 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                          <span>{lang === 'bn' ? 'রিসেট' : 'Reset'}</span>
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      id="pay-minus-input"
+                      type="text"
+                      inputMode="decimal"
+                      value={deductionStr}
+                      onChange={(e) =>
+                        setDeductionStr(normalizeNumericInput(e.target.value.replace(/^-/, '')))
+                      }
+                      placeholder={lang === 'bn' ? 'যেমন: ৫০০' : 'e.g. 500'}
+                      className="w-full h-11 px-3 rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50/40 dark:bg-rose-950/25 font-mono tabular-nums text-base font-bold text-rose-800 dark:text-rose-200 focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500"
+                    />
                   </div>
                 </div>
-                <input
-                  id="pay-amount-input"
-                  type="text"
-                  inputMode="decimal"
-                  value={amountStr}
-                  onChange={(e) => setAmountStr(normalizeNumericInput(e.target.value))}
-                  placeholder="1000"
-                  autoFocus
-                  className="w-full h-12 px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono tabular-nums text-lg font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
-                />
+
+                {/* Live Calculation Strip + Editable Due (বাকি) */}
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60 p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+                    <span className="text-slate-600 dark:text-slate-400">
+                      {lang === 'bn' ? 'মোট' : 'Gross'}:{' '}
+                      <strong className="font-mono text-slate-900 dark:text-slate-100">
+                        {formatCleanNumber(parsedGrossAmount)} {t.currencyShort}
+                      </strong>
+                    </span>
+                    <span className="text-rose-700 dark:text-rose-400">
+                      {lang === 'bn' ? 'মাইনাস' : 'Minus'}:{' '}
+                      <strong className="font-mono">
+                        −{formatCleanNumber(totalDeduction)} {t.currencyShort}
+                      </strong>
+                    </span>
+                    <span className="text-emerald-700 dark:text-emerald-400 font-bold">
+                      {lang === 'bn' ? 'নিট পেমেন্ট' : 'Net Pay'}:{' '}
+                      <span className="font-mono">
+                        {formatCleanNumber(netPayable)} {t.currencyShort}
+                      </span>
+                    </span>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label
+                        htmlFor="pay-due-input"
+                        className="text-xs font-semibold text-amber-800 dark:text-amber-300"
+                      >
+                        {lang === 'bn'
+                          ? 'বাকি টাকা (লিখুন — SMS ও রসিদে যাবে)'
+                          : 'Remaining Due (Editable — Sent in SMS)'}
+                      </label>
+                      {dueOverrideStr !== null && (
+                        <button
+                          type="button"
+                          onClick={() => setDueOverrideStr(null)}
+                          className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                        >
+                          {lang === 'bn' ? 'অটো হিসাব' : 'Auto'}
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      id="pay-due-input"
+                      type="text"
+                      inputMode="decimal"
+                      value={effectiveDueDisplay}
+                      onChange={(e) => {
+                        const raw = e.target.value.trim();
+                        if (raw === '') {
+                          setDueOverrideStr('');
+                          return;
+                        }
+                        const isNeg = raw.startsWith('-');
+                        const clean = normalizeNumericInput(raw.replace(/^-/, ''));
+                        setDueOverrideStr(isNeg ? `-${clean}` : clean);
+                      }}
+                      placeholder="0"
+                      className="w-full h-10 px-3 rounded-xl border border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-900 font-mono tabular-nums text-sm font-bold text-amber-900 dark:text-amber-200 focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
+                    />
+                  </div>
+                </div>
               </div>
 
               {/* Phone & Date */}
@@ -608,7 +799,20 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                       )}
                       <button
                         type="button"
-                        onClick={() => setSelectedEntryIds([])}
+                        onClick={() => {
+                          setDeductedEntryIds(sortedEntries.map((e) => e.id));
+                        }}
+                        className="px-2 py-1 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 hover:bg-rose-100 inline-flex items-center gap-0.5 cursor-pointer"
+                      >
+                        <Minus className="w-3 h-3" aria-hidden="true" />
+                        <span>{lang === 'bn' ? 'সবগুলো মাইনাস' : 'Minus All'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedEntryIds([]);
+                          setDeductedEntryIds([]);
+                        }}
                         className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                       >
                         {t.clearSelectedItems}
@@ -616,22 +820,25 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                     </div>
                   </div>
 
-                  <div className="max-h-40 overflow-y-auto divide-y divide-slate-200/70 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+                  <div className="max-h-48 overflow-y-auto divide-y divide-slate-200/70 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
                     {sortedEntries.map((entry) => {
                       const checked = selectedIdSet.has(entry.id);
+                      const isDeducted = deductedIdSet.has(entry.id);
                       const wasPaidBefore = alreadyPaidEntryIds?.has(entry.id) ?? false;
                       const secName =
                         target.sheetTitleById[entry.sheetId]?.trim() || t.sheetTitle;
                       return (
-                        <label
+                        <div
                           key={entry.id}
-                          className={`px-3 py-2 flex items-center justify-between gap-2 text-xs cursor-pointer transition-colors ${
-                            checked || wasPaidBefore
-                              ? 'bg-blue-50/85 dark:bg-blue-950/35 hover:bg-blue-100/75 dark:hover:bg-blue-950/50'
+                          className={`px-3 py-2 flex items-center justify-between gap-2 text-xs transition-colors ${
+                            isDeducted
+                              ? 'bg-rose-50/90 dark:bg-rose-950/35'
+                              : checked || wasPaidBefore
+                              ? 'bg-blue-50/85 dark:bg-blue-950/35'
                               : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
                           }`}
                         >
-                          <div className="flex items-center gap-2.5 min-w-0">
+                          <label className="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer">
                             <input
                               type="checkbox"
                               checked={checked}
@@ -642,14 +849,21 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span
                                   className={`font-semibold truncate ${
-                                    checked || wasPaidBefore
+                                    isDeducted
+                                      ? 'line-through text-rose-700 dark:text-rose-300'
+                                      : checked || wasPaidBefore
                                       ? 'text-blue-900 dark:text-blue-200'
                                       : 'text-slate-800 dark:text-slate-100'
                                   }`}
                                 >
                                   {entry.sheetDate} · {secName}
                                 </span>
-                                {wasPaidBefore ? (
+                                {isDeducted ? (
+                                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-bold">
+                                    <Minus className="w-2.5 h-2.5" aria-hidden="true" />
+                                    <span>{lang === 'bn' ? 'মাইনাস' : 'Minus'}</span>
+                                  </span>
+                                ) : wasPaidBefore ? (
                                   <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-blue-600 text-white text-[10px] font-bold">
                                     <Check className="w-2.5 h-2.5" aria-hidden="true" />
                                     <span>{t.paidBadgeLabel}</span>
@@ -665,17 +879,35 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                                 {formatCleanNumber(entry.totalBricks)} {t.bricksUnit}
                               </div>
                             </div>
+                          </label>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span
+                              className={`font-mono tabular-nums font-bold ${
+                                isDeducted
+                                  ? 'text-rose-700 dark:text-rose-400'
+                                  : checked || wasPaidBefore
+                                  ? 'text-blue-700 dark:text-blue-300'
+                                  : 'text-emerald-700 dark:text-emerald-400'
+                              }`}
+                            >
+                              {isDeducted ? '−' : ''}
+                              {formatCleanNumber(entry.totalAmount)} {t.currencyShort}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => toggleDeductedEntry(entry.id)}
+                              title={lang === 'bn' ? 'মাইনাস করুন / ফিরিয়ে আনুন' : 'Toggle Minus'}
+                              aria-label={lang === 'bn' ? 'মাইনাস করুন' : 'Deduct entry'}
+                              className={`w-7 h-7 rounded-lg border inline-flex items-center justify-center cursor-pointer transition-colors ${
+                                isDeducted
+                                  ? 'bg-rose-600 border-rose-600 text-white'
+                                  : 'border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50'
+                              }`}
+                            >
+                              <Minus className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
                           </div>
-                          <span
-                            className={`font-mono tabular-nums font-bold shrink-0 ${
-                              checked || wasPaidBefore
-                                ? 'text-blue-700 dark:text-blue-300'
-                                : 'text-emerald-700 dark:text-emerald-400'
-                            }`}
-                          >
-                            {formatCleanNumber(entry.totalAmount)} {t.currencyShort}
-                          </span>
-                        </label>
+                        </div>
                       );
                     })}
                   </div>

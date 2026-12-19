@@ -382,7 +382,10 @@ async function createServer() {
   app.set('trust proxy', 1);
   const defaultJsonParser = express.json({ limit: '32kb' });
   app.use((req: Request, res: Response, next) => {
-    if (req.path === '/api/telegram-send-pdf') {
+    if (
+      req.path === '/api/telegram-send-pdf' ||
+      req.path === '/api/telegram-send-photo'
+    ) {
       next();
       return;
     }
@@ -961,6 +964,213 @@ async function createServer() {
           ok: false,
           code: 'TELEGRAM_SERVER_ERROR',
           error: 'Failed to upload PDF to Telegram Bot API.',
+        });
+      }
+    }
+  );
+
+  app.post(
+    '/api/telegram-send-photo',
+    express.json({ limit: '6mb' }),
+    async (req: Request, res: Response) => {
+      let scopedIdempotencyKey: string | null = null;
+
+      try {
+        const caller = await verifyFirebaseBearerToken(req.headers.authorization);
+        const configuredTestToken = (process.env.TELEGRAM_TEST_TOKEN || '').trim();
+        const providedTestToken = String(req.headers['x-telegram-test-token'] || '').trim();
+        const testTokenAuthorized =
+          Boolean(configuredTestToken) &&
+          providedTestToken.length === configuredTestToken.length &&
+          crypto.timingSafeEqual(
+            Buffer.from(providedTestToken),
+            Buffer.from(configuredTestToken)
+          );
+
+        if (!caller && !testTokenAuthorized) {
+          res.status(401).json({
+            ok: false,
+            code: 'UNAUTHORIZED',
+            error: 'Sign in with a verified Google account to send photos to Telegram.',
+          });
+          return;
+        }
+
+        const botToken = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
+        const channelId = normalizeChannelId(process.env.TELEGRAM_CHANNEL_ID || '');
+
+        if (!botToken || !channelId) {
+          res.status(503).json({
+            ok: false,
+            code: 'TELEGRAM_NOT_CONFIGURED',
+            error: 'TELEGRAM_BOT_TOKEN or TELEGRAM_CHANNEL_ID is not configured on the server.',
+          });
+          return;
+        }
+
+        const body = (req.body || {}) as Record<string, unknown>;
+        const rawKey = safeStr(body.idempotencyKey, 128);
+        if (!rawKey || !/^[a-zA-Z0-9_\-:.]{6,128}$/.test(rawKey)) {
+          res.status(400).json({
+            ok: false,
+            code: 'INVALID_IDEMPOTENCY_KEY',
+            error: 'Valid idempotencyKey is required.',
+          });
+          return;
+        }
+
+        const rawBase64 = typeof body.photoBase64 === 'string' ? body.photoBase64.trim() : '';
+        const cleanedBase64 = rawBase64
+          .replace(/^data:image\/(jpeg|jpg|png);base64,/i, '')
+          .replace(/\s+/g, '');
+
+        if (!cleanedBase64 || !/^[A-Za-z0-9+/=]+$/.test(cleanedBase64)) {
+          res.status(400).json({
+            ok: false,
+            code: 'INVALID_PHOTO_PAYLOAD',
+            error: 'Valid base64-encoded JPEG/PNG image data is required.',
+          });
+          return;
+        }
+
+        const photoBuffer = Buffer.from(cleanedBase64, 'base64');
+        const maxPhotoBytes = 4.5 * 1024 * 1024;
+        if (photoBuffer.length < 100 || photoBuffer.length > maxPhotoBytes) {
+          res.status(400).json({
+            ok: false,
+            code: 'INVALID_PHOTO_SIZE',
+            error: 'Photo file size must be between 100 bytes and 4.5 MB.',
+          });
+          return;
+        }
+
+        const isJpeg =
+          photoBuffer[0] === 0xff &&
+          photoBuffer[1] === 0xd8 &&
+          photoBuffer[2] === 0xff;
+        const isPng =
+          photoBuffer[0] === 0x89 &&
+          photoBuffer[1] === 0x50 &&
+          photoBuffer[2] === 0x4e &&
+          photoBuffer[3] === 0x47;
+
+        if (!isJpeg && !isPng) {
+          res.status(400).json({
+            ok: false,
+            code: 'INVALID_PHOTO_HEADER',
+            error: 'Uploaded data is not a valid JPEG or PNG image.',
+          });
+          return;
+        }
+
+        const mimeType = isPng ? 'image/png' : 'image/jpeg';
+        const defaultExt = isPng ? '.png' : '.jpg';
+        const rawFileName = safeStr(body.fileName, 120);
+        const safeBaseName = rawFileName
+          .replace(/[/\\]+/g, '-')
+          .replace(/[^a-zA-Z0-9._-]/g, '-')
+          .replace(/-+/g, '-')
+          .replace(/^-|-$/g, '')
+          .replace(/\.pdf$/i, '');
+        const finalFileName = safeBaseName
+          ? /\.(jpe?g|png)$/i.test(safeBaseName)
+            ? safeBaseName
+            : `${safeBaseName}${defaultExt}`
+          : `brick-kiln-report${defaultExt}`;
+
+        const actorKey = caller ? `uid:${caller.uid}` : `ip:${req.ip || 'unknown'}`;
+        scopedIdempotencyKey = `${actorKey}:photo:${rawKey}`;
+        const now = Date.now();
+        cleanupIdempotencyStore(now);
+
+        const existing = idempotencyStore.get(scopedIdempotencyKey);
+        if (existing && now < existing.expiresAtMs) {
+          res.json({
+            ok: true,
+            deduplicated: true,
+            messageId: existing.messageId ?? null,
+          });
+          return;
+        }
+
+        const rateDecision = checkRateLimit(actorKey);
+        if (!rateDecision.allowed) {
+          res.setHeader('Retry-After', String(rateDecision.retryAfterSec));
+          res.status(429).json({
+            ok: false,
+            code: 'RATE_LIMITED',
+            retryAfterSec: rateDecision.retryAfterSec,
+            error: `Rate limit exceeded. Retry in ${rateDecision.retryAfterSec}s.`,
+          });
+          return;
+        }
+
+        idempotencyStore.set(scopedIdempotencyKey, {
+          status: 'pending',
+          expiresAtMs: now + IDEMPOTENCY_TTL_MS,
+        });
+
+        const formData = new FormData();
+        formData.append('chat_id', channelId);
+        formData.append(
+          'photo',
+          new Blob([photoBuffer], { type: mimeType }),
+          finalFileName
+        );
+
+        const tgUrl = `https://api.telegram.org/bot${encodeURIComponent(botToken)}/sendPhoto`;
+        const tgResp = await fetch(tgUrl, {
+          method: 'POST',
+          body: formData,
+          signal: AbortSignal.timeout(25_000),
+        });
+
+        const tgJson = (await tgResp.json().catch(() => null)) as {
+          ok?: boolean;
+          description?: string;
+          error_code?: number;
+          result?: { message_id?: number };
+        } | null;
+
+        if (!tgResp.ok || !tgJson?.ok) {
+          idempotencyStore.delete(scopedIdempotencyKey);
+          const safeDesc = tgJson?.description || `Telegram HTTP ${tgResp.status}`;
+          console.error('[TelegramSendPhotoError]', {
+            actor: actorKey,
+            status: tgResp.status,
+            errorCode: tgJson?.error_code,
+            description: safeDesc,
+          });
+          res.status(tgResp.status >= 500 ? 502 : 400).json({
+            ok: false,
+            code: 'TELEGRAM_API_ERROR',
+            error: safeDesc,
+          });
+          return;
+        }
+
+        const messageId = tgJson.result?.message_id ?? null;
+        idempotencyStore.set(scopedIdempotencyKey, {
+          status: 'sent',
+          messageId: messageId ?? undefined,
+          expiresAtMs: Date.now() + IDEMPOTENCY_TTL_MS,
+        });
+
+        res.json({
+          ok: true,
+          deduplicated: false,
+          messageId,
+        });
+      } catch (error) {
+        if (scopedIdempotencyKey) {
+          idempotencyStore.delete(scopedIdempotencyKey);
+        }
+        const errMsg = error instanceof Error ? error.message : 'Unexpected server error';
+        console.error('[TelegramSendPhotoException]', errMsg);
+        res.status(500).json({
+          ok: false,
+          code: 'TELEGRAM_SERVER_ERROR',
+          error: 'Failed to upload photo to Telegram Bot API.',
         });
       }
     }
