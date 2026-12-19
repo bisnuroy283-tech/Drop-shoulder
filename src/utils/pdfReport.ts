@@ -40,14 +40,20 @@ const MAX_CONTENT_Y = PAGE_H - 64;
 const FONT_STACK =
   '"Hind Siliguri", "Noto Sans Bengali", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif';
 const MONO_STACK =
-  '"JetBrains Mono", "Hind Siliguri", ui-monospace, SFMono-Regular, monospace';
+  '"JetBrains Mono", "Hind Siliguri", "Noto Sans Bengali", ui-monospace, SFMono-Regular, monospace';
 
 async function waitForFonts(): Promise<void> {
   if (typeof document === 'undefined' || !('fonts' in document)) return;
   try {
-    await Promise.race([
+    const loaders = [
+      document.fonts.load('400 14px "Hind Siliguri"'),
+      document.fonts.load('700 14px "Hind Siliguri"'),
+      document.fonts.load('400 14px "Noto Sans Bengali"'),
       document.fonts.ready,
-      new Promise<void>((resolve) => window.setTimeout(resolve, 250)),
+    ];
+    await Promise.race([
+      Promise.allSettled(loaders),
+      new Promise<void>((resolve) => window.setTimeout(resolve, 1200)),
     ]);
   } catch {
     // Offline fallback fonts will be used immediately

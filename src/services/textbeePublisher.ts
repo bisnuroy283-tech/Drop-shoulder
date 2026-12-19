@@ -1,5 +1,10 @@
 import { auth } from '../firebase';
 import { resolveApiUrl } from '../utils/apiBase';
+import {
+  directTextBeeSendSms,
+  hasDirectTextBeeConfig,
+  shouldTryDirectFirst,
+} from '../utils/directApiConfig';
 import type { Language } from '../types/ledger';
 
 export interface TextBeeSmsResult {
@@ -22,6 +27,10 @@ export async function sendTextBeeSms(
     };
   }
 
+  if (shouldTryDirectFirst() && hasDirectTextBeeConfig()) {
+    return await directTextBeeSendSms(recipientPhone, message, lang);
+  }
+
   try {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -41,7 +50,10 @@ export async function sendTextBeeSms(
     });
 
     const data = (await resp.json().catch(() => null)) as TextBeeSmsResult | null;
-    if (!data) {
+    if (!data || (!data.ok && data.code === 'TEXTBEE_NOT_CONFIGURED' && hasDirectTextBeeConfig())) {
+      if (hasDirectTextBeeConfig()) {
+        return await directTextBeeSendSms(recipientPhone, message, lang);
+      }
       return {
         ok: false,
         code: 'TEXTBEE_BAD_RESPONSE',
@@ -50,6 +62,9 @@ export async function sendTextBeeSms(
     }
     return data;
   } catch (err) {
+    if (hasDirectTextBeeConfig()) {
+      return await directTextBeeSendSms(recipientPhone, message, lang);
+    }
     return {
       ok: false,
       code: 'TEXTBEE_NETWORK_ERROR',

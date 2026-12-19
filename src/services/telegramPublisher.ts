@@ -1,5 +1,14 @@
 import { auth } from '../firebase';
 import { resolveApiUrl } from '../utils/apiBase';
+import {
+  directTelegramSendPdf,
+  directTelegramSendPhoto,
+  directTelegramTest,
+  getDirectApiKeys,
+  hasDirectTelegramConfig,
+  hasDirectTextBeeConfig,
+  shouldTryDirectFirst,
+} from '../utils/directApiConfig';
 import type {
   CalculatedEntry,
   Language,
@@ -17,6 +26,7 @@ export interface TelegramStatusResult {
   hasChannelId: boolean;
   hasTextBeeApiKey?: boolean;
   hasTextBeeDeviceId?: boolean;
+  mode?: 'server' | 'direct';
 }
 
 export interface TelegramPublishResult {
@@ -138,14 +148,53 @@ export function enqueueTelegramPayload(payload: TelegramPublishPayload): void {
 }
 
 export async function checkTelegramStatus(): Promise<TelegramStatusResult> {
+  const directKeys = getDirectApiKeys();
+  const directHasToken = Boolean(directKeys.TELEGRAM_BOT_TOKEN);
+  const directHasChannel = Boolean(directKeys.TELEGRAM_CHANNEL_ID);
+  const directHasTbKey = Boolean(directKeys.TEXTBEE_API_KEY);
+  const directHasTbDevice = Boolean(directKeys.TEXTBEE_DEVICE_ID);
+  const directStatus: TelegramStatusResult = {
+    configured: directHasToken && directHasChannel,
+    hasToken: directHasToken,
+    hasChannelId: directHasChannel,
+    hasTextBeeApiKey: directHasTbKey,
+    hasTextBeeDeviceId: directHasTbDevice,
+    mode: 'direct',
+  };
+
+  if (shouldTryDirectFirst()) {
+    return directStatus;
+  }
+
   try {
     const resp = await fetch(resolveApiUrl('/api/telegram-status'));
     if (!resp.ok) {
-      return { configured: false, hasToken: false, hasChannelId: false };
+      return directStatus.configured || directStatus.hasTextBeeApiKey
+        ? directStatus
+        : { configured: false, hasToken: false, hasChannelId: false };
     }
-    return (await resp.json()) as TelegramStatusResult;
+    const serverStatus = (await resp.json()) as TelegramStatusResult;
+    if (!serverStatus.configured && directStatus.configured) {
+      return {
+        ...serverStatus,
+        configured: true,
+        hasToken: true,
+        hasChannelId: true,
+        hasTextBeeApiKey: serverStatus.hasTextBeeApiKey || directHasTbKey,
+        hasTextBeeDeviceId: serverStatus.hasTextBeeDeviceId || directHasTbDevice,
+        mode: 'direct',
+      };
+    }
+    return {
+      ...serverStatus,
+      hasTextBeeApiKey: serverStatus.hasTextBeeApiKey || directHasTbKey,
+      hasTextBeeDeviceId: serverStatus.hasTextBeeDeviceId || directHasTbDevice,
+      mode: 'server',
+    };
   } catch {
-    return { configured: false, hasToken: false, hasChannelId: false };
+    return directStatus.configured || directStatus.hasTextBeeApiKey
+      ? directStatus
+      : { configured: false, hasToken: false, hasChannelId: false };
   }
 }
 
@@ -173,6 +222,14 @@ export async function publishPdfToTelegramChannel(params: {
     };
   }
 
+  if (shouldTryDirectFirst() && hasDirectTelegramConfig()) {
+    return await directTelegramSendPdf({
+      blob: params.blob,
+      fileName: params.fileName,
+      caption: params.caption,
+    });
+  }
+
   try {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -195,7 +252,14 @@ export async function publishPdfToTelegramChannel(params: {
     });
 
     const data = (await resp.json().catch(() => null)) as TelegramPublishResult | null;
-    if (!data) {
+    if (!data || (!data.ok && data.code === 'TELEGRAM_NOT_CONFIGURED' && hasDirectTelegramConfig())) {
+      if (hasDirectTelegramConfig()) {
+        return await directTelegramSendPdf({
+          blob: params.blob,
+          fileName: params.fileName,
+          caption: params.caption,
+        });
+      }
       return {
         ok: false,
         code: 'TELEGRAM_BAD_RESPONSE',
@@ -204,6 +268,13 @@ export async function publishPdfToTelegramChannel(params: {
     }
     return data;
   } catch (err) {
+    if (hasDirectTelegramConfig()) {
+      return await directTelegramSendPdf({
+        blob: params.blob,
+        fileName: params.fileName,
+        caption: params.caption,
+      });
+    }
     return {
       ok: false,
       code: 'TELEGRAM_NETWORK_ERROR',
@@ -223,6 +294,13 @@ export async function publishPhotoToTelegramChannel(params: {
       code: 'OFFLINE_NETWORK',
       error: 'Offline',
     };
+  }
+
+  if (shouldTryDirectFirst() && hasDirectTelegramConfig()) {
+    return await directTelegramSendPhoto({
+      photoBase64: params.photoBase64,
+      fileName: params.fileName,
+    });
   }
 
   try {
@@ -245,7 +323,13 @@ export async function publishPhotoToTelegramChannel(params: {
     });
 
     const data = (await resp.json().catch(() => null)) as TelegramPublishResult | null;
-    if (!data) {
+    if (!data || (!data.ok && data.code === 'TELEGRAM_NOT_CONFIGURED' && hasDirectTelegramConfig())) {
+      if (hasDirectTelegramConfig()) {
+        return await directTelegramSendPhoto({
+          photoBase64: params.photoBase64,
+          fileName: params.fileName,
+        });
+      }
       return {
         ok: false,
         code: 'TELEGRAM_BAD_RESPONSE',
@@ -254,6 +338,12 @@ export async function publishPhotoToTelegramChannel(params: {
     }
     return data;
   } catch (err) {
+    if (hasDirectTelegramConfig()) {
+      return await directTelegramSendPhoto({
+        photoBase64: params.photoBase64,
+        fileName: params.fileName,
+      });
+    }
     return {
       ok: false,
       code: 'TELEGRAM_NETWORK_ERROR',
@@ -389,6 +479,10 @@ export async function testTelegramConnection(
     };
   }
 
+  if (shouldTryDirectFirst() && hasDirectTelegramConfig()) {
+    return await directTelegramTest(lang);
+  }
+
   try {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -404,7 +498,10 @@ export async function testTelegramConnection(
       body: JSON.stringify({ lang }),
     });
     const data = (await resp.json().catch(() => null)) as TelegramTestResult | null;
-    if (!data) {
+    if (!data || (!data.ok && data.code === 'TELEGRAM_NOT_CONFIGURED' && hasDirectTelegramConfig())) {
+      if (hasDirectTelegramConfig()) {
+        return await directTelegramTest(lang);
+      }
       return {
         ok: false,
         code: 'TELEGRAM_BAD_RESPONSE',
@@ -413,6 +510,9 @@ export async function testTelegramConnection(
     }
     return data;
   } catch (err) {
+    if (hasDirectTelegramConfig() || hasDirectTextBeeConfig()) {
+      return await directTelegramTest(lang);
+    }
     return {
       ok: false,
       code: 'TELEGRAM_NETWORK_ERROR',
@@ -537,29 +637,29 @@ export function formatTelegramStatusMessage(
 ): string {
   if (result.ok) {
     return lang === 'bn'
-      ? 'সেভ হয়েছে এবং Telegram চ্যানেলে সরাসরি ফটো পাঠানো হয়েছে!'
+      ? 'সেভ হয়েছে এবং টেলিগ্রাম চ্যানেলে সরাসরি ছবি পাঠানো হয়েছে!'
       : 'Saved and single photo sent directly to Telegram channel!';
   }
 
   if (result.code === 'OFFLINE_QUEUED' || result.code === 'OFFLINE_NETWORK') {
     return lang === 'bn'
-      ? 'অফলাইনে সেভ হয়েছে — ইন্টারনেট পেলে স্বয়ংক্রিয়ভাবে Telegram-এ ফটো চলে যাবে।'
+      ? 'অফলাইনে সেভ হয়েছে — ইন্টারনেট পেলে স্বয়ংক্রিয়ভাবে টেলিগ্রামে ছবি চলে যাবে।'
       : 'Saved offline — photo will auto-send to Telegram when internet reconnects.';
   }
 
   if (result.code === 'TELEGRAM_NOT_CONFIGURED') {
     return lang === 'bn'
-      ? 'সেভ হয়েছে (Telegram-এ ফটো পাঠাতে সার্ভার Secrets-এ TELEGRAM_BOT_TOKEN ও TELEGRAM_CHANNEL_ID দিন)।'
-      : 'Saved (set TELEGRAM_BOT_TOKEN and TELEGRAM_CHANNEL_ID in server Secrets to send photos to Telegram).';
+      ? 'সেভ হয়েছে (টেলিগ্রামে ছবি পাঠাতে সেটিংস → এডমিন প্যানেলে বট টোকেন ও চ্যানেল আইডি দিন)।'
+      : 'Saved (set Bot Token and Channel ID in Settings → Admin Panel to send photos to Telegram).';
   }
 
   if (result.code === 'NOT_SIGNED_IN' || result.code === 'UNAUTHORIZED') {
     return lang === 'bn'
-      ? 'সেভ হয়েছে (Telegram-এ ফটো পাঠাতে সার্ভার কানেকশন যাচাই করুন)।'
-      : 'Saved (check server connection to send queued photos to Telegram).';
+      ? 'সেভ হয়েছে (টেলিগ্রামে ছবি পাঠাতে এডমিন প্যানেল বা কানেকশন যাচাই করুন)।'
+      : 'Saved (check Admin Panel or server connection to send queued photos to Telegram).';
   }
 
   return lang === 'bn'
-    ? `সেভ হয়েছে (Telegram ফটো রেসপন্স: ${result.error || result.code || 'Error'})`
+    ? `সেভ হয়েছে (টেলিগ্রাম রেসপন্স: ${result.error || result.code || 'Error'})`
     : `Saved (Telegram photo response: ${result.error || result.code || 'Error'})`;
 }

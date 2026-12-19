@@ -1223,9 +1223,17 @@ export default function App() {
             <button
               type="button"
               onClick={() => setLang((prev) => (prev === 'bn' ? 'en' : 'bn'))}
-              className="min-h-[38px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 whitespace-nowrap shrink-0 cursor-pointer"
+              title={lang === 'bn' ? 'ইংরেজি ভাষায় পরিবর্তন করুন' : 'Switch to Bengali'}
+              aria-label={lang === 'bn' ? 'ভাষা পরিবর্তন: বাংলা' : 'Language: English'}
+              className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {lang === 'bn' ? 'English' : 'বাংলা'}
+              <span className={lang === 'bn' ? 'text-orange-600 dark:text-orange-400' : 'opacity-60'}>
+                বাংলা
+              </span>
+              <span className="text-slate-300 dark:text-slate-600">/</span>
+              <span className={lang === 'en' ? 'text-orange-600 dark:text-orange-400' : 'opacity-60'}>
+                EN
+              </span>
             </button>
           </div>
         </div>
@@ -1274,7 +1282,7 @@ export default function App() {
               onClick={() => setAutoSyncedCount(0)}
               className="px-3 py-1 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-white dark:bg-slate-900 font-semibold shrink-0 cursor-pointer"
             >
-              OK
+              {lang === 'bn' ? 'ঠিক আছে' : 'OK'}
             </button>
           </div>
         )}
@@ -1297,7 +1305,7 @@ export default function App() {
               onClick={() => setPaymentToast(null)}
               className="px-3 py-1 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-white dark:bg-slate-900 font-semibold shrink-0 cursor-pointer"
             >
-              OK
+              {lang === 'bn' ? 'ঠিক আছে' : 'OK'}
             </button>
           </div>
         )}
@@ -1321,7 +1329,7 @@ export default function App() {
               onClick={() => setTelegramNotice(null)}
               className="px-3 py-1 rounded-lg border border-current/25 bg-white/80 dark:bg-slate-900 font-semibold shrink-0 cursor-pointer"
             >
-              OK
+              {lang === 'bn' ? 'ঠিক আছে' : 'OK'}
             </button>
           </div>
         )}

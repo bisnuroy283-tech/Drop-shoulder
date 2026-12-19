@@ -537,10 +537,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div>
                 {tgStatus === null
                   ? lang === 'bn'
-                    ? 'সার্ভারের Telegram স্ট্যাটাস যাচাই হচ্ছে...'
-                    : 'Checking server Telegram configuration...'
+                    ? 'টেলিগ্রাম স্ট্যাটাস যাচাই হচ্ছে...'
+                    : 'Checking Telegram configuration...'
                   : tgStatus.configured
-                  ? t.telegramConfiguredReady
+                  ? tgStatus.mode === 'direct'
+                    ? lang === 'bn'
+                      ? 'টেলিগ্রাম বট চালু আছে (সরাসরি অ্যাপ মোড — সার্ভার ছাড়াই)'
+                      : 'Telegram Bot is ready (Direct in-app mode — no server)'
+                    : t.telegramConfiguredReady
                   : t.telegramConfiguredMissing}
               </div>
             </div>

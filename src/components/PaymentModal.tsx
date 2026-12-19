@@ -4,12 +4,14 @@ import {
   Bell,
   Check,
   FileDown,
+  Keyboard,
   MessageSquare,
   Minus,
   RotateCcw,
   Wallet,
   X,
 } from 'lucide-react';
+import { BengaliSoftKeyboard } from './BengaliSoftKeyboard';
 import { usePdfViewer } from '../contexts/PdfViewerContext';
 import type { TranslationStrings } from '../i18n/translations';
 import type {
@@ -82,6 +84,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const [dueOverrideStr, setDueOverrideStr] = useState<string | null>(null);
   const [paymentDate, setPaymentDate] = useState(() => getTodayIsoDate());
   const [note, setNote] = useState('');
+  const [showBnNoteKb, setShowBnNoteKb] = useState(false);
   const [selectedEntryIds, setSelectedEntryIds] = useState<string[]>([]);
   const [deductedEntryIds, setDeductedEntryIds] = useState<string[]>([]);
   const [postToTelegram, setPostToTelegram] = useState(canPostTelegram);
@@ -924,21 +927,47 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
 
               {/* Note */}
               <div>
-                <label
-                  htmlFor="pay-note-input"
-                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
-                >
-                  {t.paymentNoteLabel}
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label
+                    htmlFor="pay-note-input"
+                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                  >
+                    {t.paymentNoteLabel}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setShowBnNoteKb((prev) => !prev)}
+                    className={`h-7 px-2.5 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+                      showBnNoteKb
+                        ? 'bg-orange-600 border-orange-600 text-white'
+                        : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    <Keyboard className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>বাংলা কিবোর্ড</span>
+                  </button>
+                </div>
                 <input
                   id="pay-note-input"
                   type="text"
+                  inputMode="text"
+                  lang="bn"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   maxLength={240}
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   placeholder={t.paymentNotePlaceholder}
                   className="w-full h-11 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100"
                 />
+                {showBnNoteKb && (
+                  <BengaliSoftKeyboard
+                    onInsert={(ch) => setNote((prev) => `${prev}${ch}`)}
+                    onBackspace={() => setNote((prev) => Array.from(prev).slice(0, -1).join(''))}
+                    onClose={() => setShowBnNoteKb(false)}
+                  />
+                )}
               </div>
 
               {canPostTelegram && (

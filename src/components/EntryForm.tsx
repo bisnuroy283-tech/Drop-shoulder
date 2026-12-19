@@ -8,6 +8,7 @@ import {
   normalizeNumericInput,
 } from '../utils/ledger';
 import { NumberWheelPicker } from './NumberWheelPicker';
+import { BengaliSoftKeyboard } from './BengaliSoftKeyboard';
 
 interface EntryFormProps {
   rate: number;
@@ -29,6 +30,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
   const [keepName, setKeepName] = useState(true);
   const [keepNumbers, setKeepNumbers] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [showBnKeyboard, setShowBnKeyboard] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const nameInputRef = useRef<HTMLInputElement>(null);
@@ -140,18 +142,36 @@ export const EntryForm: React.FC<EntryFormProps> = ({
         </div>
 
         <div>
-          <label
-            htmlFor="entry-name-input"
-            className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
-          >
-            {t.nameLabel}
-          </label>
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <label
+              htmlFor="entry-name-input"
+              className="block text-xs font-medium text-slate-600 dark:text-slate-400"
+            >
+              {t.nameLabel}
+            </label>
+            <button
+              type="button"
+              onClick={() => setShowBnKeyboard((prev) => !prev)}
+              className={`h-7 px-2.5 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                showBnKeyboard
+                  ? 'bg-orange-600 border-orange-600 text-white'
+                  : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700'
+              }`}
+            >
+              <Keyboard className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>বাংলা কিবোর্ড</span>
+            </button>
+          </div>
           <input
             ref={nameInputRef}
             id="entry-name-input"
             type="text"
+            inputMode="text"
+            lang="bn"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
             maxLength={120}
-            list="worker-names-datalist"
             value={name}
             onChange={(e) => {
               setName(e.target.value);
@@ -161,11 +181,18 @@ export const EntryForm: React.FC<EntryFormProps> = ({
             autoComplete="off"
             className="w-full h-11 px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-semibold text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-orange-600/20 focus:border-orange-600 transition-colors"
           />
-          <datalist id="worker-names-datalist">
-            {existingNames.map((n) => (
-              <option key={n} value={n} />
-            ))}
-          </datalist>
+          {showBnKeyboard && (
+            <BengaliSoftKeyboard
+              onInsert={(ch) => {
+                setName((prev) => `${prev}${ch}`);
+                if (error) setError(null);
+              }}
+              onBackspace={() => {
+                setName((prev) => Array.from(prev).slice(0, -1).join(''));
+              }}
+              onClose={() => setShowBnKeyboard(false)}
+            />
+          )}
         </div>
 
         {existingNames.length > 0 && (

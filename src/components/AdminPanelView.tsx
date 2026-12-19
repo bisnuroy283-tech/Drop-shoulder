@@ -5,6 +5,7 @@ import {
   Check,
   ExternalLink,
   FileDown,
+  Keyboard,
   MapPin,
   Phone,
   Plus,
@@ -13,6 +14,7 @@ import {
   User as UserIcon,
   X,
 } from 'lucide-react';
+import { BengaliSoftKeyboard } from './BengaliSoftKeyboard';
 import type { TranslationStrings } from '../i18n/translations';
 import {
   subscribeAdminAllEntries,
@@ -110,6 +112,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   const [newPhone, setNewPhone] = useState('');
   const [newAddress, setNewAddress] = useState('');
   const [addingWorker, setAddingWorker] = useState(false);
+  const [bnTarget, setBnTarget] = useState<'name' | 'address' | null>(null);
 
   const { generateAndOpenPdf, isGenerating } = usePdfViewer();
 
@@ -448,8 +451,36 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
             onSubmit={handleAddNewWorker}
             className="rounded-xl border border-orange-200 dark:border-orange-900/60 bg-orange-50/50 dark:bg-orange-950/20 p-3.5 space-y-3"
           >
-            <div className="text-xs font-bold text-orange-800 dark:text-orange-300">
-              {lang === 'bn' ? 'নতুন শ্রমিকের তথ্য দিন' : 'New Worker Details'}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-bold text-orange-800 dark:text-orange-300">
+                {lang === 'bn' ? 'নতুন শ্রমিকের তথ্য দিন' : 'New Worker Details'}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setBnTarget((prev) => (prev === 'name' ? null : 'name'))}
+                  className={`h-7 px-2 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+                    bnTarget === 'name'
+                      ? 'bg-orange-600 border-orange-600 text-white'
+                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  <Keyboard className="w-3 h-3" aria-hidden="true" />
+                  <span>নাম (বাংলা)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBnTarget((prev) => (prev === 'address' ? null : 'address'))}
+                  className={`h-7 px-2 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+                    bnTarget === 'address'
+                      ? 'bg-orange-600 border-orange-600 text-white'
+                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  <Keyboard className="w-3 h-3" aria-hidden="true" />
+                  <span>বাসা (বাংলা)</span>
+                </button>
+              </div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <div className="space-y-1">
@@ -459,6 +490,11 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                 </label>
                 <input
                   type="text"
+                  inputMode="text"
+                  lang="bn"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
                   placeholder={lang === 'bn' ? 'শ্রমিকের নাম লিখুন' : 'Worker name'}
@@ -487,6 +523,11 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                 </label>
                 <input
                   type="text"
+                  inputMode="text"
+                  lang="bn"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   value={newAddress}
                   onChange={(e) => setNewAddress(e.target.value)}
                   placeholder={lang === 'bn' ? 'গ্রাম / বাসার ঠিকানা' : 'Address / Village'}
@@ -494,6 +535,25 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                 />
               </div>
             </div>
+            {bnTarget && (
+              <BengaliSoftKeyboard
+                onInsert={(ch) => {
+                  if (bnTarget === 'name') {
+                    setNewName((prev) => `${prev}${ch}`);
+                  } else {
+                    setNewAddress((prev) => `${prev}${ch}`);
+                  }
+                }}
+                onBackspace={() => {
+                  if (bnTarget === 'name') {
+                    setNewName((prev) => Array.from(prev).slice(0, -1).join(''));
+                  } else {
+                    setNewAddress((prev) => Array.from(prev).slice(0, -1).join(''));
+                  }
+                }}
+                onClose={() => setBnTarget(null)}
+              />
+            )}
             <div className="flex justify-end">
               <button
                 type="submit"
