@@ -3,11 +3,8 @@ import {
   Banknote,
   Bell,
   Check,
-  Copy,
   FileDown,
-  MessageCircle,
   MessageSquare,
-  Share2,
   Wallet,
   X,
 } from 'lucide-react';
@@ -27,8 +24,6 @@ import {
 } from '../utils/ledger';
 import {
   buildPaymentReceiptText,
-  buildPaymentSmsHref,
-  buildWhatsAppHref,
   entriesToReceiptWorkItems,
 } from '../utils/paymentNotifications';
 import { exportPaymentReceiptPdf } from '../utils/pdfReport';
@@ -82,7 +77,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const [paymentDate, setPaymentDate] = useState(() => getTodayIsoDate());
   const [note, setNote] = useState('');
   const [selectedEntryIds, setSelectedEntryIds] = useState<string[]>([]);
-  const [postToTelegram, setPostToTelegram] = useState(false);
+  const [postToTelegram, setPostToTelegram] = useState(canPostTelegram);
   const [sendTextBeeSmsChecked, setSendTextBeeSmsChecked] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -93,7 +88,35 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     workItems: ReceiptWorkItem[];
   } | null>(null);
   const [receiptPhone, setReceiptPhone] = useState('');
-  const [copied, setCopied] = useState(false);
+  const [sendingSms, setSendingSms] = useState(false);
+  const [smsStatusMessage, setSmsStatusMessage] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
+
+  const handleSendTextBeeSmsNow = async () => {
+    if (!savedReceipt || !receiptPhone.trim()) return;
+    setSendingSms(true);
+    setSmsStatusMessage(null);
+    try {
+      const res = await sendTextBeeSms(receiptPhone.trim(), savedReceipt.receiptText, lang);
+      if (res.ok) {
+        setSmsStatusMessage({ ok: true, text: t.textBeeSmsSentSuccess });
+      } else {
+        setSmsStatusMessage({
+          ok: false,
+          text: res.error || (lang === 'bn' ? 'SMS পাঠানো যায়নি।' : 'Failed to send SMS'),
+        });
+      }
+    } catch (err) {
+      setSmsStatusMessage({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Error',
+      });
+    } finally {
+      setSendingSms(false);
+    }
+  };
   const [notifPermission, setNotifPermission] = useState<NotificationPermission>(
     () =>
       typeof window !== 'undefined' && 'Notification' in window
@@ -121,12 +144,13 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     setSelectedEntryIds(
       unpaidIds.length > 0 ? unpaidIds : target.workerEntries.map((e) => e.id)
     );
-    setPostToTelegram(false);
+    setPostToTelegram(canPostTelegram);
     setValidationError(null);
     setSavedReceipt(null);
     setReceiptPhone(target.workerPhone || '');
-    setCopied(false);
-  }, [target, alreadyPaidEntryIds]);
+    setSendingSms(false);
+    setSmsStatusMessage(null);
+  }, [target, alreadyPaidEntryIds, canPostTelegram]);
 
   const selectedIdSet = useMemo(() => new Set(selectedEntryIds), [selectedEntryIds]);
 
@@ -224,37 +248,31 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       setReceiptPhone(payment.workerPhone);
 
       if (sendTextBeeSmsChecked && payment.workerPhone.trim()) {
-        void sendTextBeeSms(payment.workerPhone.trim(), receiptText, lang).catch(() => {});
+        setSendingSms(true);
+        setSmsStatusMessage(null);
+        void sendTextBeeSms(payment.workerPhone.trim(), receiptText, lang)
+          .then((res) => {
+            setSmsStatusMessage({
+              ok: res.ok,
+              text: res.ok
+                ? t.textBeeSmsSentSuccess
+                : res.error || (lang === 'bn' ? 'SMS পাঠানো যায়নি।' : 'Failed to send SMS'),
+            });
+          })
+          .catch((err) => {
+            setSmsStatusMessage({
+              ok: false,
+              text: err instanceof Error ? err.message : 'SMS Error',
+            });
+          })
+          .finally(() => {
+            setSendingSms(false);
+          });
       }
     } finally {
       setSubmitting(false);
     }
   };
-
-  const handleCopyReceipt = async () => {
-    if (!savedReceipt) return;
-    try {
-      await navigator.clipboard.writeText(savedReceipt.receiptText);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // Ignore
-    }
-  };
-
-  const handleShareReceipt = async () => {
-    if (!savedReceipt || typeof navigator === 'undefined' || !navigator.share) return;
-    try {
-      await navigator.share({
-        title: `${savedReceipt.payment.workerName} - ${t.paymentSavedTitle}`,
-        text: savedReceipt.receiptText,
-      });
-    } catch {
-      // User cancelled share
-    }
-  };
-
-  const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
   return (
     <div
@@ -338,7 +356,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                     htmlFor="receipt-phone-input"
                     className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1"
                   >
-                    {t.phoneLabel} (WhatsApp / SMS: 017xxxxxxxx)
+                    {t.phoneLabel} (SMS: 017xxxxxxxx)
                   </label>
                   <input
                     id="receipt-phone-input"
@@ -356,18 +374,36 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                 </pre>
               </div>
 
-              {/* Primary Direct WhatsApp + Receipt PDF Actions */}
+              {/* Primary Direct TextBee SMS & PDF Receipt Actions (No WhatsApp, No Share) */}
               <div className="space-y-2.5">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <a
-                    href={buildWhatsAppHref(receiptPhone, savedReceipt.receiptText)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="w-full min-h-[46px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shadow-xs transition-colors"
+                {smsStatusMessage && (
+                  <div
+                    className={`rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
+                      smsStatusMessage.ok
+                        ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-900/60 text-emerald-800 dark:text-emerald-200'
+                        : 'bg-red-50 dark:bg-red-950/50 border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-300'
+                    }`}
                   >
-                    <MessageCircle className="w-4.5 h-4.5 shrink-0" aria-hidden="true" />
-                    <span>{t.sendWhatsAppButton}</span>
-                  </a>
+                    {smsStatusMessage.text}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleSendTextBeeSmsNow()}
+                    disabled={sendingSms || !receiptPhone.trim()}
+                    className="w-full min-h-[46px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shadow-xs transition-colors cursor-pointer"
+                  >
+                    <MessageSquare className="w-4.5 h-4.5 shrink-0" aria-hidden="true" />
+                    <span>
+                      {sendingSms
+                        ? lang === 'bn'
+                          ? 'SMS পাঠানো হচ্ছে...'
+                          : 'Sending SMS...'
+                        : t.sendTextBeeSmsToggle}
+                    </span>
+                  </button>
 
                   <button
                     type="button"
@@ -394,55 +430,6 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                     <FileDown className="w-4.5 h-4.5 shrink-0" aria-hidden="true" />
                     <span>{t.downloadReceiptPdf}</span>
                   </button>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <a
-                    href={buildPaymentSmsHref(receiptPhone, savedReceipt.receiptText)}
-                    className="min-h-[42px] px-4 rounded-xl bg-slate-900 dark:bg-slate-800 text-white text-xs font-semibold hover:bg-slate-800 dark:hover:bg-slate-700 inline-flex items-center justify-center gap-2"
-                  >
-                    <MessageSquare className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    <span>{t.sendFreeSmsButton}</span>
-                  </a>
-
-                  {canShare ? (
-                    <button
-                      type="button"
-                      onClick={() => void handleShareReceipt()}
-                      className="min-h-[42px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center justify-center gap-2 cursor-pointer"
-                    >
-                      <Share2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                      <span>{t.shareReceiptButton}</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyReceipt()}
-                      className="min-h-[42px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center justify-center gap-2 cursor-pointer"
-                    >
-                      {copied ? (
-                        <Check className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
-                      ) : (
-                        <Copy className="w-4 h-4 shrink-0" aria-hidden="true" />
-                      )}
-                      <span>{copied ? t.copied : t.copyReceiptButton}</span>
-                    </button>
-                  )}
-
-                  {canShare && (
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyReceipt()}
-                      className="sm:col-span-2 min-h-[40px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center justify-center gap-2 cursor-pointer"
-                    >
-                      {copied ? (
-                        <Check className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
-                      ) : (
-                        <Copy className="w-4 h-4 shrink-0" aria-hidden="true" />
-                      )}
-                      <span>{copied ? t.copied : t.copyReceiptButton}</span>
-                    </button>
-                  )}
                 </div>
               </div>
 
@@ -544,7 +531,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                     htmlFor="pay-phone-input"
                     className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
                   >
-                    {t.phoneLabel} (WhatsApp / SMS)
+                    {t.phoneLabel} (SMS)
                   </label>
                   <input
                     id="pay-phone-input"

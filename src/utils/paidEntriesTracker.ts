@@ -45,6 +45,13 @@ export function removePaidEntriesForPayment(paymentId: string): void {
   }
 }
 
+export function getPaidEntryIdsForPayment(paymentId: string): string[] {
+  if (!paymentId) return [];
+  const current = loadPaidEntriesMap();
+  const mapped = current[paymentId];
+  return Array.isArray(mapped) ? mapped : [];
+}
+
 export interface WorkerPaymentSummary {
   totalEarned: number;
   totalPaid: number;

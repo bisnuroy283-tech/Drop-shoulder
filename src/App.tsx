@@ -990,10 +990,14 @@ export default function App() {
         lang,
         data: {
           workerName: savedPayment.workerName,
+          workerPhone: savedPayment.workerPhone,
           amount: savedPayment.amount,
           paymentDate: savedPayment.paymentDate,
           note: savedPayment.note,
+          totalEarned: params.totalEarned,
+          totalPaidAfter,
           remainingDue,
+          workItems: params.workItems,
         },
       }).then((tgRes) => {
         showTelegramNotice(tgRes.ok, formatTelegramStatusMessage(tgRes, lang));

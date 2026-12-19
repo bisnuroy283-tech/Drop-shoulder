@@ -1,9 +1,6 @@
 import React, { useState } from 'react';
 import {
   Bell,
-  Check,
-  Copy,
-  MessageCircle,
   MessageSquare,
   Trash2,
   X,
@@ -11,11 +8,8 @@ import {
 import type { TranslationStrings } from '../i18n/translations';
 import type { AppNotificationItem, Language } from '../types/ledger';
 import { formatCleanNumber } from '../utils/ledger';
-import {
-  buildPaymentSmsHref,
-  buildWhatsAppHref,
-  formatPaymentMethodLabel,
-} from '../utils/paymentNotifications';
+import { formatPaymentMethodLabel } from '../utils/paymentNotifications';
+import { sendTextBeeSms } from '../services/textbeePublisher';
 
 interface NotificationDrawerProps {
   open: boolean;
@@ -38,7 +32,10 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
   onOpenWorkerProfile,
   t,
 }) => {
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [sendingId, setSendingId] = useState<string | null>(null);
+  const [feedbackById, setFeedbackById] = useState<
+    Record<string, { ok: boolean; text: string }>
+  >({});
   const [perm, setPerm] = useState<NotificationPermission>(() =>
     typeof window !== 'undefined' && 'Notification' in window
       ? Notification.permission
@@ -57,13 +54,35 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
     }
   };
 
-  const handleCopy = async (id: string, text: string) => {
+  const handleDirectSms = async (item: AppNotificationItem) => {
+    if (!item.workerPhone.trim() || sendingId === item.id) return;
+    setSendingId(item.id);
+    setFeedbackById((prev) => {
+      const next = { ...prev };
+      delete next[item.id];
+      return next;
+    });
     try {
-      await navigator.clipboard.writeText(text);
-      setCopiedId(id);
-      window.setTimeout(() => setCopiedId(null), 1600);
-    } catch {
-      // Ignore
+      const res = await sendTextBeeSms(item.workerPhone.trim(), item.smsText, lang);
+      setFeedbackById((prev) => ({
+        ...prev,
+        [item.id]: {
+          ok: res.ok,
+          text: res.ok
+            ? t.textBeeSmsSentSuccess
+            : res.error || (lang === 'bn' ? 'SMS পাঠানো যায়নি।' : 'Failed to send SMS.'),
+        },
+      }));
+    } catch (err) {
+      setFeedbackById((prev) => ({
+        ...prev,
+        [item.id]: {
+          ok: false,
+          text: err instanceof Error ? err.message : 'SMS error',
+        },
+      }));
+    } finally {
+      setSendingId(null);
     }
   };
 
@@ -135,71 +154,71 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
               {t.noNotificationsYet}
             </div>
           ) : (
-            notifications.map((item) => (
-              <div
-                key={item.id}
-                className={`p-4 space-y-2.5 ${
-                  item.read
-                    ? 'bg-white dark:bg-slate-900'
-                    : 'bg-orange-50/40 dark:bg-orange-950/15'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onOpenWorkerProfile(item.workerKey);
-                      onClose();
-                    }}
-                    className="text-left group cursor-pointer"
-                  >
-                    <div className="text-sm font-bold text-slate-900 dark:text-slate-100 group-hover:text-orange-600 dark:group-hover:text-orange-400">
-                      {item.title}
-                    </div>
-                    <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-                      {item.body}
-                    </p>
-                    <div className="text-[11px] text-slate-400 dark:text-slate-500 tabular-nums mt-1">
-                      {item.paymentDate} · {formatPaymentMethodLabel(item.method, lang)} ·{' '}
-                      {formatCleanNumber(item.amount)} {t.currencyShort}
-                    </div>
-                  </button>
-                </div>
+            notifications.map((item) => {
+              const fb = feedbackById[item.id];
+              return (
+                <div
+                  key={item.id}
+                  className={`p-4 space-y-2.5 ${
+                    item.read
+                      ? 'bg-white dark:bg-slate-900'
+                      : 'bg-orange-50/40 dark:bg-orange-950/15'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onOpenWorkerProfile(item.workerKey);
+                        onClose();
+                      }}
+                      className="text-left group cursor-pointer"
+                    >
+                      <div className="text-sm font-bold text-slate-900 dark:text-slate-100 group-hover:text-orange-600 dark:group-hover:text-orange-400">
+                        {item.title}
+                      </div>
+                      <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                        {item.smsText || item.body}
+                      </p>
+                      <div className="text-[11px] text-slate-400 dark:text-slate-500 tabular-nums mt-1">
+                        {item.paymentDate} · {formatPaymentMethodLabel(item.method, lang)} ·{' '}
+                        {formatCleanNumber(item.amount)} {t.currencyShort}
+                        {item.workerPhone ? ` · ${item.workerPhone}` : ''}
+                      </div>
+                    </button>
+                  </div>
 
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <a
-                    href={buildWhatsAppHref(item.workerPhone, item.smsText)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="min-h-[34px] px-3 rounded-lg bg-emerald-600 text-white text-[11px] font-semibold hover:bg-emerald-700 inline-flex items-center gap-1.5"
-                  >
-                    <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>WhatsApp</span>
-                  </a>
-
-                  <a
-                    href={buildPaymentSmsHref(item.workerPhone, item.smsText)}
-                    className="min-h-[34px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 inline-flex items-center gap-1"
-                  >
-                    <MessageSquare className="w-3 h-3" aria-hidden="true" />
-                    <span>{t.sendFreeSmsButton}</span>
-                  </a>
-
-                  <button
-                    type="button"
-                    onClick={() => void handleCopy(item.id, item.smsText)}
-                    className="min-h-[34px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    {copiedId === item.id ? (
-                      <Check className="w-3 h-3 text-emerald-600" aria-hidden="true" />
-                    ) : (
-                      <Copy className="w-3 h-3" aria-hidden="true" />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleDirectSms(item)}
+                      disabled={sendingId === item.id || !item.workerPhone.trim()}
+                      className="min-h-[36px] px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>
+                        {sendingId === item.id
+                          ? lang === 'bn'
+                            ? 'পাঠানো হচ্ছে...'
+                            : 'Sending...'
+                          : t.sendFreeSmsButton}
+                      </span>
+                    </button>
+                    {fb && (
+                      <span
+                        className={`text-[11px] font-semibold ${
+                          fb.ok
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-red-600 dark:text-red-400'
+                        }`}
+                      >
+                        {fb.text}
+                      </span>
                     )}
-                    <span>{copiedId === item.id ? t.copied : t.copyText}</span>
-                  </button>
+                  </div>
                 </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       </div>

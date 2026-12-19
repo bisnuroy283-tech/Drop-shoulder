@@ -90,152 +90,28 @@ export function entriesToReceiptWorkItems(
 export function buildPaymentReceiptText(params: {
   workerName: string;
   amount: number;
-  paymentDate: string;
-  method: PaymentMethod;
-  note: string;
-  totalEarned: number;
-  totalPaidAfter: number;
-  remainingDue: number;
+  paymentDate?: string;
+  method?: PaymentMethod;
+  note?: string;
+  totalEarned?: number;
+  totalPaidAfter?: number;
+  remainingDue?: number;
   workItems?: ReceiptWorkItem[];
   lang: Language;
 }): string {
-  const {
-    workerName,
-    amount,
-    paymentDate,
-    method,
-    note,
-    totalEarned,
-    totalPaidAfter,
-    remainingDue,
-    workItems = [],
-    lang,
-  } = params;
-  const methodLabel = formatPaymentMethodLabel(method, lang);
+  const { workerName, amount, workItems = [], lang } = params;
   const amountText = formatCleanNumber(amount);
-  const earnedText = formatCleanNumber(totalEarned);
-  const paidText = formatCleanNumber(totalPaidAfter);
-  const dueText = formatCleanNumber(Math.max(0, remainingDue));
-  const advanceText =
-    remainingDue < 0 ? formatCleanNumber(Math.abs(remainingDue)) : '';
-
-  const maxDetailedLines = 10;
-  const displayedItems = workItems.slice(0, maxDetailedLines);
-  const overflowItems = workItems.slice(maxDetailedLines);
-  const overflowBricks = overflowItems.reduce((sum, item) => sum + item.totalBricks, 0);
-  const overflowAmount = overflowItems.reduce((sum, item) => sum + item.totalAmount, 0);
-  const itemsTotalBricks = workItems.reduce((sum, item) => sum + item.totalBricks, 0);
-  const itemsTotalAmount = workItems.reduce((sum, item) => sum + item.totalAmount, 0);
+  const totalBricks = workItems.reduce((sum, item) => sum + item.totalBricks, 0);
 
   if (lang === 'bn') {
-    const lines = [
-      '*ইটভাটা লেজার - নগদ পেমেন্ট রসিদ*',
-      `নাম: ${workerName}`,
-      `তারিখ: ${paymentDate}`,
-      `পরিশোধ: ${amountText} টাকা (${methodLabel})`,
-    ];
-
-    if (workItems.length > 0) {
-      lines.push('');
-      lines.push('*কাজ, ইট ও সেকশনের বিবরণ:*');
-      displayedItems.forEach((item, idx) => {
-        lines.push(
-          `${idx + 1}. ${item.sheetDate} (${item.sectionName}): ${formatCleanNumber(
-            item.qty1
-          )}×${formatCleanNumber(item.qty2)} = ${formatCleanNumber(
-            item.totalBricks
-          )} ইট (দর ${formatCleanNumber(item.ratePerThousand)}) = ${formatCleanNumber(
-            item.totalAmount
-          )} টাকা`
-        );
-      });
-      if (overflowItems.length > 0) {
-        lines.push(
-          `...এবং আগের আরও ${overflowItems.length}টি সেকশন: ${formatCleanNumber(
-            overflowBricks
-          )} ইট = ${formatCleanNumber(overflowAmount)} টাকা`
-        );
-      }
-      lines.push(
-        `মোট সেকশন/লাইন: ${workItems.length}টি · মোট ইট: ${formatCleanNumber(
-          itemsTotalBricks
-        )} ইট = ${formatCleanNumber(itemsTotalAmount)} টাকা`
-      );
-    }
-
-    lines.push('');
-    lines.push('*মোট হিসাব সারাংশ:*');
-    if (totalEarned > 0) {
-      lines.push(`মোট হিসাব: ${earnedText} টাকা`);
-      lines.push(`মোট পরিশোধ: ${paidText} টাকা`);
-      lines.push(
-        advanceText
-          ? `অগ্রিম জমা: ${advanceText} টাকা`
-          : `বাকি পাওনা: ${dueText} টাকা`
-      );
-    } else {
-      lines.push(`মোট পরিশোধ: ${paidText} টাকা`);
-    }
-
-    if (note.trim()) {
-      lines.push(`বিবরণ / নোট: ${note.trim()}`);
-    }
-    return lines.join('\n');
+    return totalBricks > 0
+      ? `নাম: ${workerName}, ${formatCleanNumber(totalBricks)} ইটের জন্য ${amountText} টাকা পেমেন্ট করা হয়েছে।`
+      : `নাম: ${workerName}, ${amountText} টাকা পেমেন্ট করা হয়েছে।`;
   }
 
-  const lines = [
-    '*Brick Kiln Ledger - Cash Payment Receipt*',
-    `Name: ${workerName}`,
-    `Date: ${paymentDate}`,
-    `Paid: ${amountText} Tk (${methodLabel})`,
-  ];
-
-  if (workItems.length > 0) {
-    lines.push('');
-    lines.push('*Work, Bricks & Sections Detail:*');
-    displayedItems.forEach((item, idx) => {
-      lines.push(
-        `${idx + 1}. ${item.sheetDate} (${item.sectionName}): ${formatCleanNumber(
-          item.qty1
-        )}×${formatCleanNumber(item.qty2)} = ${formatCleanNumber(
-          item.totalBricks
-        )} bricks (Rate ${formatCleanNumber(item.ratePerThousand)}) = ${formatCleanNumber(
-          item.totalAmount
-        )} Tk`
-      );
-    });
-    if (overflowItems.length > 0) {
-      lines.push(
-        `...plus ${overflowItems.length} earlier sections: ${formatCleanNumber(
-          overflowBricks
-        )} bricks = ${formatCleanNumber(overflowAmount)} Tk`
-      );
-    }
-    lines.push(
-      `Total Sections/Lines: ${workItems.length} · Total Bricks: ${formatCleanNumber(
-        itemsTotalBricks
-      )} = ${formatCleanNumber(itemsTotalAmount)} Tk`
-    );
-  }
-
-  lines.push('');
-  lines.push('*Account Summary:*');
-  if (totalEarned > 0) {
-    lines.push(`Total Bill: ${earnedText} Tk`);
-    lines.push(`Total Paid: ${paidText} Tk`);
-    lines.push(
-      advanceText
-        ? `Advance Balance: ${advanceText} Tk`
-        : `Remaining Due: ${dueText} Tk`
-    );
-  } else {
-    lines.push(`Total Paid: ${paidText} Tk`);
-  }
-
-  if (note.trim()) {
-    lines.push(`Note: ${note.trim()}`);
-  }
-  return lines.join('\n');
+  return totalBricks > 0
+    ? `Name: ${workerName}, Paid ${amountText} Tk for ${formatCleanNumber(totalBricks)} bricks.`
+    : `Name: ${workerName}, Paid ${amountText} Tk.`;
 }
 
 export async function triggerDevicePaymentNotification(

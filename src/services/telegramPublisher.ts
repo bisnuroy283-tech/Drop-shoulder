@@ -1,5 +1,10 @@
 import { auth } from '../firebase';
-import type { Language, PartySummary } from '../types/ledger';
+import type {
+  CalculatedEntry,
+  Language,
+  PartySummary,
+  ReceiptWorkItem,
+} from '../types/ledger';
 
 const TELEGRAM_OUTBOX_KEY = 'brick_kiln_telegram_outbox_v1';
 const MAX_OUTBOX_ITEMS = 100;
@@ -55,10 +60,14 @@ export type TelegramPublishPayload =
       lang: Language;
       data: {
         workerName: string;
+        workerPhone?: string;
         amount: number;
         paymentDate: string;
         note: string;
+        totalEarned?: number;
+        totalPaidAfter?: number;
         remainingDue: number;
+        workItems?: ReceiptWorkItem[];
       };
     };
 
@@ -130,9 +139,22 @@ export async function checkTelegramStatus(): Promise<TelegramStatusResult> {
   }
 }
 
-export async function publishToTelegramChannel(
-  payload: TelegramPublishPayload
-): Promise<TelegramPublishResult> {
+async function blobToBase64(blob: Blob): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+export async function publishPdfToTelegramChannel(params: {
+  idempotencyKey: string;
+  blob: Blob;
+  fileName: string;
+  caption?: string;
+}): Promise<TelegramPublishResult> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     return {
       ok: false,
@@ -146,19 +168,25 @@ export async function publishToTelegramChannel(
     return {
       ok: false,
       code: 'NOT_SIGNED_IN',
-      error: 'Sign in with Google to publish to Telegram.',
+      error: 'Sign in with Google to send PDFs to Telegram.',
     };
   }
 
   try {
     const idToken = await currentUser.getIdToken();
-    const resp = await fetch('/api/telegram-publish', {
+    const pdfBase64 = await blobToBase64(params.blob);
+    const resp = await fetch('/api/telegram-send-pdf', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${idToken}`,
       },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        idempotencyKey: params.idempotencyKey,
+        fileName: params.fileName,
+        pdfBase64,
+        ...(params.caption ? { caption: params.caption } : {}),
+      }),
     });
 
     const data = (await resp.json().catch(() => null)) as TelegramPublishResult | null;
@@ -176,6 +204,110 @@ export async function publishToTelegramChannel(
       code: 'TELEGRAM_NETWORK_ERROR',
       error: err instanceof Error ? err.message : 'Network error',
     };
+  }
+}
+
+export async function publishToTelegramChannel(
+  payload: TelegramPublishPayload
+): Promise<TelegramPublishResult> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return {
+      ok: false,
+      code: 'OFFLINE_NETWORK',
+      error: 'Offline',
+    };
+  }
+
+  if (!auth.currentUser) {
+    return {
+      ok: false,
+      code: 'NOT_SIGNED_IN',
+      error: 'Sign in with Google to publish PDFs to Telegram.',
+    };
+  }
+
+  let generatedPdf: Awaited<
+    ReturnType<typeof import('../utils/pdfReport').exportDailyTallyPdf>
+  > | null = null;
+
+  try {
+    const pdfMod = await import('../utils/pdfReport');
+
+    if (payload.type === 'entry') {
+      const singleEntry: CalculatedEntry = {
+        id: payload.idempotencyKey,
+        ownerId: auth.currentUser.uid,
+        sheetId: 'telegram-entry',
+        sheetDate: payload.data.sheetDate,
+        name: payload.data.name,
+        workerKey: payload.data.name.trim().toLowerCase(),
+        qty1: payload.data.qty1,
+        qty2: payload.data.qty2,
+        ratePerThousand: payload.data.ratePerThousand,
+        orderIndex: 0,
+        createdAt: Date.now(),
+        totalBricks: payload.data.totalBricks,
+        totalAmount: payload.data.totalAmount,
+      };
+      generatedPdf = await pdfMod.exportDailyTallyPdf({
+        entries: [singleEntry],
+        sheetTitle: payload.data.sheetTitle,
+        sheetDate: payload.data.sheetDate,
+        ratePerThousand: payload.data.ratePerThousand,
+        lang: payload.lang,
+      });
+    } else if (payload.type === 'daily_summary') {
+      const summaries: PartySummary[] = payload.data.parties.map((p) => ({
+        workerKey: p.name.trim().toLowerCase(),
+        name: p.name,
+        entryCount: p.entryCount,
+        totalBricks: p.totalBricks,
+        totalAmount: p.totalAmount,
+      }));
+      generatedPdf = await pdfMod.exportDailyPlateChartPdf({
+        summaries,
+        sheetTitle: payload.data.sheetTitle,
+        sheetDate: payload.data.sheetDate,
+        totalBricks: payload.data.totalBricks,
+        totalAmount: payload.data.totalAmount,
+        lang: payload.lang,
+      });
+    } else {
+      const totalPaidAfter =
+        payload.data.totalPaidAfter ?? payload.data.amount;
+      const totalEarned =
+        payload.data.totalEarned ??
+        Math.max(0, totalPaidAfter + payload.data.remainingDue);
+      generatedPdf = await pdfMod.exportPaymentReceiptPdf({
+        workerName: payload.data.workerName,
+        workerPhone: payload.data.workerPhone,
+        amount: payload.data.amount,
+        paymentDate: payload.data.paymentDate,
+        note: payload.data.note,
+        totalEarned,
+        totalPaidAfter,
+        remainingDue: payload.data.remainingDue,
+        workItems: payload.data.workItems,
+        lang: payload.lang,
+      });
+    }
+
+    return await publishPdfToTelegramChannel({
+      idempotencyKey: payload.idempotencyKey,
+      blob: generatedPdf.blob,
+      fileName: generatedPdf.fileName,
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      code: 'TELEGRAM_PDF_ERROR',
+      error: err instanceof Error ? err.message : 'PDF generation error',
+    };
+  } finally {
+    if (generatedPdf) {
+      const pdfMod = await import('../utils/pdfReport');
+      pdfMod.revokePdfResult(generatedPdf);
+    }
   }
 }
 
@@ -367,29 +499,29 @@ export function formatTelegramStatusMessage(
 ): string {
   if (result.ok) {
     return lang === 'bn'
-      ? 'Firebase-এ সেভ হয়েছে এবং Telegram-এ অটো-পোস্ট হয়েছে!'
-      : 'Saved to Firebase and auto-posted to Telegram!';
+      ? 'সেভ হয়েছে এবং Telegram চ্যানেলে সরাসরি PDF পাঠানো হয়েছে!'
+      : 'Saved and PDF sent directly to Telegram channel!';
   }
 
   if (result.code === 'OFFLINE_QUEUED' || result.code === 'OFFLINE_NETWORK') {
     return lang === 'bn'
-      ? 'অফলাইনে সেভ হয়েছে — ইন্টারনেট পেলে স্বয়ংক্রিয়ভাবে Telegram-এ চলে যাবে।'
-      : 'Saved offline — will auto-send to Telegram when internet reconnects.';
+      ? 'অফলাইনে সেভ হয়েছে — ইন্টারনেট পেলে স্বয়ংক্রিয়ভাবে Telegram-এ PDF চলে যাবে।'
+      : 'Saved offline — PDF will auto-send to Telegram when internet reconnects.';
   }
 
   if (result.code === 'TELEGRAM_NOT_CONFIGURED') {
     return lang === 'bn'
-      ? 'সেভ হয়েছে (Telegram অটো-পোস্ট চালু করতে সার্ভার Secrets-এ TELEGRAM_BOT_TOKEN ও TELEGRAM_CHANNEL_ID দিন)।'
-      : 'Saved (set TELEGRAM_BOT_TOKEN and TELEGRAM_CHANNEL_ID in server Secrets to enable Telegram sync).';
+      ? 'সেভ হয়েছে (Telegram-এ PDF পাঠাতে সার্ভার Secrets-এ TELEGRAM_BOT_TOKEN ও TELEGRAM_CHANNEL_ID দিন)।'
+      : 'Saved (set TELEGRAM_BOT_TOKEN and TELEGRAM_CHANNEL_ID in server Secrets to send PDFs to Telegram).';
   }
 
   if (result.code === 'NOT_SIGNED_IN' || result.code === 'UNAUTHORIZED') {
     return lang === 'bn'
-      ? 'সেভ হয়েছে (Telegram চ্যানেলে পাঠাতে গুগল অ্যাকাউন্ট দিয়ে সাইন-ইন থাকতে হবে)।'
-      : 'Saved (sign in with Google to send queued posts to Telegram).';
+      ? 'সেভ হয়েছে (Telegram চ্যানেলে PDF পাঠাতে গুগল অ্যাকাউন্ট দিয়ে সাইন-ইন থাকতে হবে)।'
+      : 'Saved (sign in with Google to send queued PDFs to Telegram).';
   }
 
   return lang === 'bn'
-    ? `সেভ হয়েছে (Telegram রেসপন্স: ${result.error || result.code || 'Error'})`
-    : `Saved (Telegram response: ${result.error || result.code || 'Error'})`;
+    ? `সেভ হয়েছে (Telegram PDF রেসপন্স: ${result.error || result.code || 'Error'})`
+    : `Saved (Telegram PDF response: ${result.error || result.code || 'Error'})`;
 }
