@@ -2,7 +2,13 @@ import React, { useMemo, useState } from 'react';
 import { Calendar, Download, FileDown, Plus, Trash2 } from 'lucide-react';
 import { usePdfViewer } from '../contexts/PdfViewerContext';
 import type { TranslationStrings } from '../i18n/translations';
-import type { Language, LedgerEntry, TallySheetDoc } from '../types/ledger';
+import type {
+  Language,
+  LedgerEntry,
+  PaymentRecord,
+  TallySheetDoc,
+  WorkerProfileDoc,
+} from '../types/ledger';
 import {
   buildAllSheetsCsvContent,
   formatCleanNumber,
@@ -10,11 +16,18 @@ import {
   getTodayIsoDate,
   toCalculatedEntries,
 } from '../utils/ledger';
-import { exportAllSheetsPdf, exportDailyTallyPdf } from '../utils/pdfReport';
+import { computePaidEntryIds } from '../utils/paidEntriesTracker';
+import {
+  exportAllSheetsPdf,
+  exportCompleteDailyReportPdf,
+  exportDailyTallyPdf,
+} from '../utils/pdfReport';
 
 interface SheetsTabViewProps {
   sheets: TallySheetDoc[];
   allEntries: LedgerEntry[];
+  allPayments?: PaymentRecord[];
+  workers?: WorkerProfileDoc[];
   activeSheetId: string | null;
   loading: boolean;
   lang: Language;
@@ -27,6 +40,8 @@ interface SheetsTabViewProps {
 export const SheetsTabView: React.FC<SheetsTabViewProps> = ({
   sheets,
   allEntries,
+  allPayments = [],
+  workers = [],
   activeSheetId,
   loading,
   lang,
@@ -41,6 +56,28 @@ export const SheetsTabView: React.FC<SheetsTabViewProps> = ({
   const [newDate, setNewDate] = useState(() => getTodayIsoDate());
   const [creating, setCreating] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const paidEntryIds = useMemo(
+    () => computePaidEntryIds(allEntries, allPayments),
+    [allEntries, allPayments]
+  );
+
+  const paidSheetIds = useMemo(() => {
+    const result = new Set<string>();
+    const entriesBySheet = new Map<string, LedgerEntry[]>();
+    for (const e of allEntries) {
+      const list = entriesBySheet.get(e.sheetId) || [];
+      list.push(e);
+      entriesBySheet.set(e.sheetId, list);
+    }
+    for (const s of sheets) {
+      const sEntries = entriesBySheet.get(s.id) || [];
+      if (sEntries.length > 0 && sEntries.every((e) => paidEntryIds.has(e.id))) {
+        result.add(s.id);
+      }
+    }
+    return result;
+  }, [sheets, allEntries, paidEntryIds]);
 
   const sheetsByDate = useMemo(() => {
     const map = new Map<
@@ -115,7 +152,7 @@ export const SheetsTabView: React.FC<SheetsTabViewProps> = ({
               type="button"
               onClick={() => {
                 if (sheets.length === 0) return;
-                void generateAndOpenPdf(() => exportAllSheetsPdf(sheets, lang));
+                void generateAndOpenPdf(() => exportAllSheetsPdf(sheets, lang, paidSheetIds));
               }}
               disabled={sheets.length === 0}
               className="min-h-[42px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
@@ -222,13 +259,36 @@ export const SheetsTabView: React.FC<SheetsTabViewProps> = ({
                       ({t.sheetsCount(group.sheets.length)})
                     </span>
                   </div>
-                  <div className="font-mono tabular-nums text-xs sm:text-sm font-bold flex items-center gap-3 shrink-0">
-                    <span className="text-slate-700 dark:text-slate-300">
-                      {formatCleanNumber(group.totalBricks)} {t.bricksUnit}
-                    </span>
-                    <span className="text-emerald-700 dark:text-emerald-400">
-                      {formatCleanNumber(group.totalAmount)} {t.currencyShort}
-                    </span>
+                  <div className="flex flex-wrap items-center gap-3 shrink-0">
+                    <div className="font-mono tabular-nums text-xs sm:text-sm font-bold flex items-center gap-3">
+                      <span className="text-slate-700 dark:text-slate-300">
+                        {formatCleanNumber(group.totalBricks)} {t.bricksUnit}
+                      </span>
+                      <span className="text-emerald-700 dark:text-emerald-400">
+                        {formatCleanNumber(group.totalAmount)} {t.currencyShort}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const calcAll = toCalculatedEntries(allEntries);
+                        void generateAndOpenPdf(() =>
+                          exportCompleteDailyReportPdf({
+                            sheetDate: group.dateIso,
+                            sheetTitle: group.sheets.length === 1 ? group.sheets[0].title : undefined,
+                            allEntries: calcAll,
+                            allPayments,
+                            workers,
+                            paidEntryIds,
+                            lang,
+                          })
+                        );
+                      }}
+                      className="min-h-[32px] px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                    >
+                      <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>{lang === 'bn' ? 'দিনের সম্পূর্ণ PDF' : 'Full Day PDF'}</span>
+                    </button>
                   </div>
                 </div>
 
@@ -284,9 +344,10 @@ export const SheetsTabView: React.FC<SheetsTabViewProps> = ({
                                         sheetTitle: sheet.title || parts.fullText,
                                         sheetDate: sheet.sheetDate,
                                         ratePerThousand: sheet.ratePerThousand,
+                                        paidEntryIds,
                                         lang,
                                       })
-                                    : exportAllSheetsPdf([sheet], lang)
+                                    : exportAllSheetsPdf([sheet], lang, paidSheetIds)
                                 );
                               }}
                               aria-label={t.downloadSheetPdf}

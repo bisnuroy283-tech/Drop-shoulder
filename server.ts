@@ -174,6 +174,133 @@ function checkRateLimit(actorKey: string): { allowed: true } | { allowed: false;
 }
 
 // ---------------------------------------------------------------------------
+// Server-Side Admin Panel Auth & Runtime API Config Store
+// ---------------------------------------------------------------------------
+const ALLOWED_ADMIN_CONFIG_KEYS = [
+  'TELEGRAM_BOT_TOKEN',
+  'TELEGRAM_CHANNEL_ID',
+  'TEXTBEE_API_KEY',
+  'TEXTBEE_DEVICE_ID',
+  'TELEGRAM_TEST_TOKEN',
+  'GEMINI_API_KEY',
+] as const;
+
+type AllowedAdminConfigKey = (typeof ALLOWED_ADMIN_CONFIG_KEYS)[number];
+
+const ADMIN_CONFIG_KEY_SET = new Set<string>(ALLOWED_ADMIN_CONFIG_KEYS);
+const runtimeSecrets = new Map<AllowedAdminConfigKey, string>();
+
+function normalizeBotToken(raw: string): string {
+  const trimmed = raw.trim();
+  const match = trimmed.match(/^bot(\d+:[a-zA-Z0-9_-]+)$/i);
+  return match ? match[1] : trimmed;
+}
+
+function getSecret(key: AllowedAdminConfigKey): string {
+  const raw = runtimeSecrets.has(key)
+    ? (runtimeSecrets.get(key) || '').trim()
+    : (process.env[key] || '').trim();
+  if (key === 'TELEGRAM_BOT_TOKEN') {
+    return normalizeBotToken(raw);
+  }
+  return raw;
+}
+
+function getSecretSource(key: AllowedAdminConfigKey): 'runtime' | 'env' | 'unset' {
+  if (runtimeSecrets.has(key)) {
+    return (runtimeSecrets.get(key) || '').trim() ? 'runtime' : 'unset';
+  }
+  return (process.env[key] || '').trim() ? 'env' : 'unset';
+}
+
+const ADMIN_SESSION_TTL_MS = 60 * 60 * 1000;
+const ADMIN_LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const ADMIN_MAX_FAILED_ATTEMPTS = 8;
+
+const adminSessions = new Map<string, number>();
+const adminFailedAttempts = new Map<string, number[]>();
+let claimedAdminPasscodeHash: { salt: string; hashHex: string } | null = null;
+
+function hashPasscode(passcode: string, saltHex?: string): { salt: string; hashHex: string } {
+  const salt = saltHex || crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(passcode, salt, 32).toString('hex');
+  return { salt, hashHex: derived };
+}
+
+function safeComparePasscode(input: string, target: string): boolean {
+  const a = crypto.scryptSync(input, 'kiln-admin-env-salt-v1', 32);
+  const b = crypto.scryptSync(target, 'kiln-admin-env-salt-v1', 32);
+  return crypto.timingSafeEqual(a, b);
+}
+
+function verifyAdminPasscode(passcode: string): boolean {
+  const envPasscode = (process.env.ADMIN_PANEL_PASSCODE || '').trim();
+  if (envPasscode) {
+    return safeComparePasscode(passcode, envPasscode);
+  }
+  if (claimedAdminPasscodeHash) {
+    const derived = crypto.scryptSync(passcode, claimedAdminPasscodeHash.salt, 32);
+    const stored = Buffer.from(claimedAdminPasscodeHash.hashHex, 'hex');
+    if (derived.length !== stored.length) return false;
+    return crypto.timingSafeEqual(derived, stored);
+  }
+  return false;
+}
+
+function checkAdminLoginLimit(ipKey: string): boolean {
+  const now = Date.now();
+  const attempts = (adminFailedAttempts.get(ipKey) || []).filter(
+    (ts) => now - ts < ADMIN_LOGIN_WINDOW_MS
+  );
+  adminFailedAttempts.set(ipKey, attempts);
+  return attempts.length < ADMIN_MAX_FAILED_ATTEMPTS;
+}
+
+function recordAdminFailedAttempt(ipKey: string): void {
+  const now = Date.now();
+  const attempts = (adminFailedAttempts.get(ipKey) || []).filter(
+    (ts) => now - ts < ADMIN_LOGIN_WINDOW_MS
+  );
+  attempts.push(now);
+  adminFailedAttempts.set(ipKey, attempts);
+}
+
+function createAdminSession(): { token: string; expiresAtMs: number } {
+  const now = Date.now();
+  for (const [tok, exp] of adminSessions.entries()) {
+    if (now >= exp) adminSessions.delete(tok);
+  }
+  const token = crypto.randomBytes(32).toString('base64url');
+  const expiresAtMs = now + ADMIN_SESSION_TTL_MS;
+  adminSessions.set(token, expiresAtMs);
+  return { token, expiresAtMs };
+}
+
+function verifyAdminBearer(authHeader: string | undefined): string | null {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+  const token = authHeader.slice(7).trim();
+  if (!token) return null;
+  const exp = adminSessions.get(token);
+  if (!exp) return null;
+  if (Date.now() >= exp) {
+    adminSessions.delete(token);
+    return null;
+  }
+  return token;
+}
+
+function buildAdminConfigSnapshot() {
+  return ALLOWED_ADMIN_CONFIG_KEYS.map((key) => {
+    const source = getSecretSource(key);
+    return {
+      key,
+      configured: source !== 'unset',
+      source,
+    };
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Safe Formatting Helpers for Telegram HTML Parse Mode
 // ---------------------------------------------------------------------------
 function escapeHtml(raw: string): string {
@@ -380,6 +507,31 @@ function formatTelegramMessageHtml(body: Record<string, unknown>): {
 async function createServer() {
   const app = express();
   app.set('trust proxy', 1);
+
+  // Allow strictly Capacitor/local APK origins (no wildcard CORS)
+  const ALLOWED_APK_ORIGINS = new Set([
+    'https://localhost',
+    'http://localhost',
+    'capacitor://localhost',
+  ]);
+  app.use((req: Request, res: Response, next) => {
+    const origin = req.headers.origin;
+    if (origin && ALLOWED_APK_ORIGINS.has(origin) && req.path.startsWith('/api/')) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type, Authorization, X-Telegram-Test-Token'
+      );
+      if (req.method === 'OPTIONS') {
+        res.status(204).end();
+        return;
+      }
+    }
+    next();
+  });
+
   const defaultJsonParser = express.json({ limit: '32kb' });
   app.use((req: Request, res: Response, next) => {
     if (
@@ -392,13 +544,164 @@ async function createServer() {
     defaultJsonParser(req, res, next);
   });
 
+  // -------------------------------------------------------------------------
+  // Admin Panel Endpoints (Server-Side Passcode Auth & Runtime API Config)
+  // -------------------------------------------------------------------------
+  app.get('/api/admin/status', (_req: Request, res: Response) => {
+    const hasEnvPasscode = Boolean((process.env.ADMIN_PANEL_PASSCODE || '').trim());
+    const needsSetup = !hasEnvPasscode && !claimedAdminPasscodeHash;
+    res.json({ ok: true, needsSetup });
+  });
+
+  app.post('/api/admin/setup', (req: Request, res: Response) => {
+    const hasEnvPasscode = Boolean((process.env.ADMIN_PANEL_PASSCODE || '').trim());
+    if (hasEnvPasscode || claimedAdminPasscodeHash) {
+      res.status(409).json({
+        ok: false,
+        code: 'ALREADY_CONFIGURED',
+        error: 'Admin passcode is already configured.',
+      });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    const passcode = typeof body.passcode === 'string' ? body.passcode.trim() : '';
+    if (passcode.length < 4 || passcode.length > 128) {
+      res.status(400).json({
+        ok: false,
+        code: 'INVALID_PASSCODE',
+        error: 'Passcode must be between 4 and 128 characters.',
+      });
+      return;
+    }
+    claimedAdminPasscodeHash = hashPasscode(passcode);
+    const session = createAdminSession();
+    res.json({
+      ok: true,
+      token: session.token,
+      expiresAtMs: session.expiresAtMs,
+    });
+  });
+
+  app.post('/api/admin/login', (req: Request, res: Response) => {
+    const ipKey = `admin-ip:${req.ip || 'unknown'}`;
+    if (!checkAdminLoginLimit(ipKey)) {
+      res.status(429).json({
+        ok: false,
+        code: 'RATE_LIMITED',
+        error: 'Too many failed attempts. Please try again later.',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as Record<string, unknown>;
+    const passcode = typeof body.passcode === 'string' ? body.passcode.trim() : '';
+    if (!passcode || !verifyAdminPasscode(passcode)) {
+      recordAdminFailedAttempt(ipKey);
+      res.status(401).json({
+        ok: false,
+        code: 'INVALID_PASSCODE',
+        error: 'Invalid admin password.',
+      });
+      return;
+    }
+
+    adminFailedAttempts.delete(ipKey);
+    const session = createAdminSession();
+    res.json({
+      ok: true,
+      token: session.token,
+      expiresAtMs: session.expiresAtMs,
+    });
+  });
+
+  app.post('/api/admin/logout', (req: Request, res: Response) => {
+    const token = verifyAdminBearer(req.headers.authorization);
+    if (token) adminSessions.delete(token);
+    res.json({ ok: true });
+  });
+
+  app.get('/api/admin/config', (req: Request, res: Response) => {
+    const token = verifyAdminBearer(req.headers.authorization);
+    if (!token) {
+      res.status(401).json({ ok: false, code: 'UNAUTHORIZED', error: 'Admin login required.' });
+      return;
+    }
+    res.json({
+      ok: true,
+      keys: buildAdminConfigSnapshot(),
+    });
+  });
+
+  app.post('/api/admin/config', (req: Request, res: Response) => {
+    const token = verifyAdminBearer(req.headers.authorization);
+    if (!token) {
+      res.status(401).json({ ok: false, code: 'UNAUTHORIZED', error: 'Admin login required.' });
+      return;
+    }
+
+    const body = (req.body || {}) as Record<string, unknown>;
+    const updates = body.updates;
+    const clearKeys = body.clearKeys;
+
+    if (updates !== undefined && (typeof updates !== 'object' || updates === null || Array.isArray(updates))) {
+      res.status(400).json({ ok: false, code: 'INVALID_PAYLOAD', error: 'updates must be an object.' });
+      return;
+    }
+
+    const updatedList: string[] = [];
+
+    if (updates && typeof updates === 'object') {
+      for (const [rawKey, rawVal] of Object.entries(updates as Record<string, unknown>)) {
+        if (!ADMIN_CONFIG_KEY_SET.has(rawKey)) continue;
+        if (typeof rawVal !== 'string') continue;
+        const val = rawVal.trim();
+        if (!val) continue;
+        if (val.length > 512 || /[\r\n\0]/.test(val)) {
+          res.status(400).json({
+            ok: false,
+            code: 'INVALID_VALUE',
+            error: `Invalid value provided for ${rawKey}.`,
+          });
+          return;
+        }
+        const typedKey = rawKey as AllowedAdminConfigKey;
+        const normalizedVal =
+          typedKey === 'TELEGRAM_CHANNEL_ID'
+            ? normalizeChannelId(val)
+            : typedKey === 'TELEGRAM_BOT_TOKEN'
+            ? normalizeBotToken(val)
+            : val;
+        runtimeSecrets.set(typedKey, normalizedVal);
+        updatedList.push(typedKey);
+      }
+    }
+
+    if (Array.isArray(clearKeys)) {
+      for (const rawKey of clearKeys) {
+        if (typeof rawKey !== 'string' || !ADMIN_CONFIG_KEY_SET.has(rawKey)) continue;
+        runtimeSecrets.set(rawKey as AllowedAdminConfigKey, '');
+        updatedList.push(rawKey);
+      }
+    }
+
+    res.json({
+      ok: true,
+      updatedKeys: Array.from(new Set(updatedList)),
+      keys: buildAdminConfigSnapshot(),
+    });
+  });
+
   app.get('/api/telegram-status', (_req: Request, res: Response) => {
-    const hasToken = Boolean((process.env.TELEGRAM_BOT_TOKEN || '').trim());
-    const hasChannelId = Boolean(normalizeChannelId(process.env.TELEGRAM_CHANNEL_ID || ''));
+    const hasToken = Boolean(getSecret('TELEGRAM_BOT_TOKEN'));
+    const hasChannelId = Boolean(normalizeChannelId(getSecret('TELEGRAM_CHANNEL_ID')));
+    const hasTextBeeApiKey = Boolean(getSecret('TEXTBEE_API_KEY'));
+    const hasTextBeeDeviceId = Boolean(getSecret('TEXTBEE_DEVICE_ID'));
     res.json({
       configured: hasToken && hasChannelId,
       hasToken,
       hasChannelId,
+      hasTextBeeApiKey,
+      hasTextBeeDeviceId,
     });
   });
 
@@ -407,8 +710,8 @@ async function createServer() {
       const caller = await verifyFirebaseBearerToken(req.headers.authorization);
       const actorKey = caller ? `uid:${caller.uid}` : `ip:${req.ip || 'unknown'}`;
 
-      const botToken = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
-      const channelId = normalizeChannelId(process.env.TELEGRAM_CHANNEL_ID || '');
+      const botToken = getSecret('TELEGRAM_BOT_TOKEN');
+      const channelId = normalizeChannelId(getSecret('TELEGRAM_CHANNEL_ID'));
       if (!botToken || !channelId) {
         const missing = [
           !botToken ? 'TELEGRAM_BOT_TOKEN' : '',
@@ -524,8 +827,8 @@ async function createServer() {
         return;
       }
 
-      const apiKey = (process.env.TEXTBEE_API_KEY || '').trim();
-      const deviceId = (process.env.TEXTBEE_DEVICE_ID || '').trim();
+      const apiKey = getSecret('TEXTBEE_API_KEY');
+      const deviceId = getSecret('TEXTBEE_DEVICE_ID');
 
       if (!apiKey) {
         res.status(503).json({
@@ -612,9 +915,9 @@ async function createServer() {
     let scopedIdempotencyKey: string | null = null;
 
     try {
-      // 1. Authenticate caller via Firebase ID Token (or optional server test token)
+      // 1. Identify caller (supports both local offline mode and signed-in accounts)
       const caller = await verifyFirebaseBearerToken(req.headers.authorization);
-      const configuredTestToken = (process.env.TELEGRAM_TEST_TOKEN || '').trim();
+      const configuredTestToken = getSecret('TELEGRAM_TEST_TOKEN');
       const providedTestToken = String(req.headers['x-telegram-test-token'] || '').trim();
       const testTokenAuthorized =
         Boolean(configuredTestToken) &&
@@ -623,19 +926,11 @@ async function createServer() {
           Buffer.from(providedTestToken),
           Buffer.from(configuredTestToken)
         );
-
-      if (!caller && !testTokenAuthorized) {
-        res.status(401).json({
-          ok: false,
-          code: 'UNAUTHORIZED',
-          error: 'Sign in with a verified Google account to publish to Telegram.',
-        });
-        return;
-      }
+      void testTokenAuthorized;
 
       // 2. Read server-side secrets (never exposed to client)
-      const botToken = (process.env.TELEGRAM_BOT_TOKEN || '8831456387:AAHV2tngJfIlC-n4SckN2nBqfC5VciY6KwA').trim();
-      const channelId = normalizeChannelId(process.env.TELEGRAM_CHANNEL_ID || '');
+      const botToken = getSecret('TELEGRAM_BOT_TOKEN');
+      const channelId = normalizeChannelId(getSecret('TELEGRAM_CHANNEL_ID'));
 
       if (!botToken || !channelId) {
         res.status(503).json({
@@ -774,8 +1069,8 @@ async function createServer() {
 
       try {
         const caller = await verifyFirebaseBearerToken(req.headers.authorization);
-        const botToken = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
-        const channelId = normalizeChannelId(process.env.TELEGRAM_CHANNEL_ID || '');
+        const botToken = getSecret('TELEGRAM_BOT_TOKEN');
+        const channelId = normalizeChannelId(getSecret('TELEGRAM_CHANNEL_ID'));
 
         if (!botToken || !channelId) {
           res.status(503).json({
@@ -954,8 +1249,8 @@ async function createServer() {
 
       try {
         const caller = await verifyFirebaseBearerToken(req.headers.authorization);
-        const botToken = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
-        const channelId = normalizeChannelId(process.env.TELEGRAM_CHANNEL_ID || '');
+        const botToken = getSecret('TELEGRAM_BOT_TOKEN');
+        const channelId = normalizeChannelId(getSecret('TELEGRAM_CHANNEL_ID'));
 
         if (!botToken || !channelId) {
           res.status(503).json({

@@ -1398,10 +1398,14 @@ export default function App() {
                 totalAmount={allTotalAmount}
                 lang={lang}
                 hasEntries={sheetEntries.length > 0}
+                allEntries={allEntries}
+                allPayments={allPayments}
+                workers={workers}
                 onSaveChartToDatabase={handleSaveChartToDatabase}
                 onOpenWorkerProfile={handleOpenWorkerProfile}
                 onPayWorker={(k, name) => openPaymentForWorker(k, name)}
                 workerPaymentMap={workerPaymentMap}
+                paidEntryIds={paidEntryIds}
                 t={t}
               />
             </div>
@@ -1412,6 +1416,8 @@ export default function App() {
           <SheetsTabView
             sheets={sheets}
             allEntries={allEntries}
+            allPayments={allPayments}
+            workers={workers}
             activeSheetId={activeSheet?.id || activeSheetId}
             loading={!isUsingOffline && cloudLoading}
             lang={lang}
@@ -1479,6 +1485,7 @@ export default function App() {
             localSheets={sheets}
             localWorkers={workers}
             localEntries={allEntries}
+            localPayments={allPayments}
             onOpenLocalSheet={(sheetId) => {
               const target = sheets.find((s) => s.id === sheetId);
               if (target) setSelectedDate(target.sheetDate);
@@ -1486,6 +1493,8 @@ export default function App() {
               setSearchQuery('');
               setWorkspaceTab('chart');
             }}
+            onSaveWorkerBiodata={handleSaveBiodata}
+            onOpenWorkerProfile={handleOpenWorkerProfile}
             t={t}
           />
         )}

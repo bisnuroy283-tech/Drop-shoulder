@@ -43,6 +43,7 @@ import {
   exportFullLedgerPdf,
   type WorkerDirectoryPdfRow,
 } from '../utils/pdfReport';
+import { AdminApiPanel } from './AdminApiPanel';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsViewProps {
@@ -186,8 +187,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           ok: true,
           text:
             lang === 'bn'
-              ? `সফল! বট (@${res.botUsername || 'bot'}) থেকে আপনার Telegram চ্যানেলে টেস্ট মেসেজ পাঠানো হয়েছে।`
-              : `Success! Sent a test message from @${res.botUsername || 'bot'} to your Telegram channel.`,
+              ? `সফল! বট (@${res.botUsername?.replace(/^@/, '') || 'bot'}) থেকে আপনার Telegram চ্যানেলে টেস্ট মেসেজ পাঠানো হয়েছে।`
+              : `Success! Sent a test message from @${res.botUsername?.replace(/^@/, '') || 'bot'} to your Telegram channel.`,
         });
       } else {
         setTgFeedback({
@@ -569,6 +570,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             )}
 
+            {tgStatus && (
+              <div className="text-[11px] opacity-90 pl-6">
+                •{' '}
+                {lang === 'bn' ? 'TextBee SMS API' : 'TextBee SMS API'}:{' '}
+                {tgStatus.hasTextBeeApiKey
+                  ? lang === 'bn'
+                    ? 'সেট আছে ✓'
+                    : 'Set ✓'
+                  : lang === 'bn'
+                  ? 'খালি (এডমিন প্যানেলে সেট করুন)'
+                  : 'Not set (configure in Admin Panel)'}
+              </div>
+            )}
+
             {tgPendingCount > 0 && (
               <div className="text-[11px] font-semibold pl-6">
                 •{' '}
@@ -625,6 +640,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           )}
         </div>
+
+        {/* Admin Panel (Password-Protected API Settings) */}
+        <AdminApiPanel
+          lang={lang}
+          onConfigUpdated={() => void refreshTelegramDiagnostics()}
+        />
 
         {/* Account Section */}
         <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">

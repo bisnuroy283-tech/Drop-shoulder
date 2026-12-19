@@ -300,6 +300,7 @@ export const WorkerProfileView: React.FC<WorkerProfileViewProps> = ({
         entries: filteredEntries,
         payments: workerPayments,
         sheetTitleById,
+        paidEntryIds,
         lifetimeEarned,
         lifetimePaid,
         lang,

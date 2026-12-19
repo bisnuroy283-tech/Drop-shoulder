@@ -35,6 +35,8 @@ jobs:
         run: npm install --legacy-peer-deps
 
       - name: Build Web App (dist/)
+        env:
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || '' }}
         run: npm run build
 
       - name: Generate Android Project with Capacitor
@@ -48,8 +50,12 @@ jobs:
       - name: Configure Preinstalled Android SDK
         run: |
           echo "sdk.dir=${ANDROID_HOME}" > android/local.properties
-          if [ -x "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" ]; then
-            yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+            if [ ! -d "${ANDROID_HOME}/platforms/android-35" ] || [ ! -d "${ANDROID_HOME}/build-tools/35.0.0" ]; then
+              "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" || true
+            fi
           fi
 
       - name: Build Android Debug APK

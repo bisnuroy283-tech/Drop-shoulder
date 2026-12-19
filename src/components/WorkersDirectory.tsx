@@ -14,6 +14,7 @@ import {
   normalizeWorkerKey,
   toCalculatedEntries,
 } from '../utils/ledger';
+import { computePaidEntryIds } from '../utils/paidEntriesTracker';
 import {
   exportWorkerProfilePdf,
   exportWorkersDirectoryPdf,
@@ -316,6 +317,7 @@ export const WorkersDirectory: React.FC<WorkersDirectoryProps> = ({
                       const wPayments = allPayments.filter(
                         (p) => (p.workerKey || normalizeWorkerKey(p.workerName)) === w.workerKey
                       );
+                      const paidIds = computePaidEntryIds(allEntries, allPayments);
                       void generateAndOpenPdf(() =>
                         exportWorkerProfilePdf({
                           workerName: w.name,
@@ -324,6 +326,7 @@ export const WorkersDirectory: React.FC<WorkersDirectoryProps> = ({
                           entries: wEntries,
                           payments: wPayments,
                           sheetTitleById,
+                          paidEntryIds: paidIds,
                           lifetimeEarned: w.totalAmount,
                           lifetimePaid: w.totalPaid,
                           lang,

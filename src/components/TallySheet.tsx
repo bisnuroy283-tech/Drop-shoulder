@@ -128,6 +128,7 @@ export const TallySheet: React.FC<TallySheetProps> = ({
         sheetTitle,
         sheetDate,
         ratePerThousand: rate,
+        paidEntryIds,
         lang,
       })
     );

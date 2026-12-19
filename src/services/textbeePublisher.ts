@@ -1,4 +1,5 @@
 import { auth } from '../firebase';
+import { resolveApiUrl } from '../utils/apiBase';
 import type { Language } from '../types/ledger';
 
 export interface TextBeeSmsResult {
@@ -30,7 +31,7 @@ export async function sendTextBeeSms(
       const idToken = await currentUser.getIdToken();
       headers.Authorization = `Bearer ${idToken}`;
     }
-    const resp = await fetch('/api/send-sms', {
+    const resp = await fetch(resolveApiUrl('/api/send-sms'), {
       method: 'POST',
       headers,
       body: JSON.stringify({

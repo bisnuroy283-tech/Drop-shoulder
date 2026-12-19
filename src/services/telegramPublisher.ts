@@ -1,4 +1,5 @@
 import { auth } from '../firebase';
+import { resolveApiUrl } from '../utils/apiBase';
 import type {
   CalculatedEntry,
   Language,
@@ -14,6 +15,8 @@ export interface TelegramStatusResult {
   configured: boolean;
   hasToken: boolean;
   hasChannelId: boolean;
+  hasTextBeeApiKey?: boolean;
+  hasTextBeeDeviceId?: boolean;
 }
 
 export interface TelegramPublishResult {
@@ -136,7 +139,7 @@ export function enqueueTelegramPayload(payload: TelegramPublishPayload): void {
 
 export async function checkTelegramStatus(): Promise<TelegramStatusResult> {
   try {
-    const resp = await fetch('/api/telegram-status');
+    const resp = await fetch(resolveApiUrl('/api/telegram-status'));
     if (!resp.ok) {
       return { configured: false, hasToken: false, hasChannelId: false };
     }
@@ -180,7 +183,7 @@ export async function publishPdfToTelegramChannel(params: {
       headers.Authorization = `Bearer ${idToken}`;
     }
     const pdfBase64 = await blobToBase64(params.blob);
-    const resp = await fetch('/api/telegram-send-pdf', {
+    const resp = await fetch(resolveApiUrl('/api/telegram-send-pdf'), {
       method: 'POST',
       headers,
       body: JSON.stringify({
@@ -231,7 +234,7 @@ export async function publishPhotoToTelegramChannel(params: {
       const idToken = await currentUser.getIdToken();
       headers.Authorization = `Bearer ${idToken}`;
     }
-    const resp = await fetch('/api/telegram-send-photo', {
+    const resp = await fetch(resolveApiUrl('/api/telegram-send-photo'), {
       method: 'POST',
       headers,
       body: JSON.stringify({
@@ -395,7 +398,7 @@ export async function testTelegramConnection(
       const idToken = await currentUser.getIdToken();
       headers.Authorization = `Bearer ${idToken}`;
     }
-    const resp = await fetch('/api/telegram-test', {
+    const resp = await fetch(resolveApiUrl('/api/telegram-test'), {
       method: 'POST',
       headers,
       body: JSON.stringify({ lang }),

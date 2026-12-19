@@ -1,6 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { Calendar, FileDown, Search } from 'lucide-react';
+import {
+  Calendar,
+  Check,
+  ExternalLink,
+  FileDown,
+  MapPin,
+  Phone,
+  Plus,
+  Save,
+  Search,
+  User as UserIcon,
+  X,
+} from 'lucide-react';
 import type { TranslationStrings } from '../i18n/translations';
 import {
   subscribeAdminAllEntries,
@@ -12,6 +24,7 @@ import { usePdfViewer } from '../contexts/PdfViewerContext';
 import type {
   Language,
   LedgerEntry,
+  PaymentRecord,
   TallySheetDoc,
   UserAccountDoc,
   WorkerProfileDoc,
@@ -20,9 +33,28 @@ import {
   formatCleanNumber,
   formatMonthKeyLabel,
   formatSheetDateParts,
+  getTodayIsoDate,
+  normalizeWorkerKey,
   toCalculatedEntries,
 } from '../utils/ledger';
+import { computePaidEntryIds } from '../utils/paidEntriesTracker';
 import { exportAllSheetsPdf, exportDailyTallyPdf } from '../utils/pdfReport';
+
+interface WorkerContactRow {
+  workerKey: string;
+  name: string;
+  phone: string;
+  address: string;
+  roleNote: string;
+  lastSheetDate: string;
+  entryCount: number;
+}
+
+interface WorkerContactDraft {
+  name: string;
+  phone: string;
+  address: string;
+}
 
 interface AdminPanelViewProps {
   user: User | null;
@@ -32,7 +64,17 @@ interface AdminPanelViewProps {
   localSheets: TallySheetDoc[];
   localWorkers: WorkerProfileDoc[];
   localEntries: LedgerEntry[];
+  localPayments?: PaymentRecord[];
   onOpenLocalSheet: (sheetId: string) => void;
+  onSaveWorkerBiodata?: (params: {
+    workerKey: string;
+    name: string;
+    phone: string;
+    address: string;
+    roleNote: string;
+    lastSheetDate: string;
+  }) => Promise<void>;
+  onOpenWorkerProfile?: (workerKey: string) => void;
   t: TranslationStrings;
 }
 
@@ -44,7 +86,10 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   localSheets,
   localWorkers,
   localEntries,
+  localPayments = [],
   onOpenLocalSheet,
+  onSaveWorkerBiodata,
+  onOpenWorkerProfile,
   t,
 }) => {
   const [globalSheets, setGlobalSheets] = useState<TallySheetDoc[]>([]);
@@ -55,6 +100,17 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   const [ownerFilter, setOwnerFilter] = useState('all');
   const [monthFilter, setMonthFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
+
+  const [contactSearch, setContactSearch] = useState('');
+  const [drafts, setDrafts] = useState<Record<string, WorkerContactDraft>>({});
+  const [savingKey, setSavingKey] = useState<string | null>(null);
+  const [savedKey, setSavedKey] = useState<string | null>(null);
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newPhone, setNewPhone] = useState('');
+  const [newAddress, setNewAddress] = useState('');
+  const [addingWorker, setAddingWorker] = useState(false);
+
   const { generateAndOpenPdf, isGenerating } = usePdfViewer();
 
   const uid = user?.uid ?? null;
@@ -91,6 +147,151 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   const effectiveWorkers = user && isAdmin && !offlineMode ? globalWorkers : localWorkers;
   const effectiveEntries = user && isAdmin && !offlineMode ? globalEntries : localEntries;
 
+  const contactRows = useMemo<WorkerContactRow[]>(() => {
+    const map = new Map<string, WorkerContactRow>();
+    for (const w of effectiveWorkers) {
+      const key = normalizeWorkerKey(w.workerKey || w.name);
+      if (!key) continue;
+      map.set(key, {
+        workerKey: key,
+        name: w.name,
+        phone: w.phone || '',
+        address: w.address || '',
+        roleNote: w.roleNote || '',
+        lastSheetDate: w.lastSheetDate || getTodayIsoDate(),
+        entryCount: 0,
+      });
+    }
+    for (const e of effectiveEntries) {
+      const key = normalizeWorkerKey(e.workerKey || e.name);
+      if (!key) continue;
+      const existing = map.get(key);
+      if (existing) {
+        existing.entryCount += 1;
+        if (e.sheetDate && e.sheetDate > existing.lastSheetDate) {
+          existing.lastSheetDate = e.sheetDate;
+        }
+      } else {
+        map.set(key, {
+          workerKey: key,
+          name: e.name,
+          phone: '',
+          address: '',
+          roleNote: '',
+          lastSheetDate: e.sheetDate || getTodayIsoDate(),
+          entryCount: 1,
+        });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) =>
+      a.name.localeCompare(b.name, lang === 'bn' ? 'bn' : 'en')
+    );
+  }, [effectiveWorkers, effectiveEntries, lang]);
+
+  const filteredContacts = useMemo(() => {
+    const q = contactSearch.trim().toLowerCase();
+    if (!q) return contactRows;
+    return contactRows.filter(
+      (row) =>
+        row.name.toLowerCase().includes(q) ||
+        row.phone.toLowerCase().includes(q) ||
+        row.address.toLowerCase().includes(q)
+    );
+  }, [contactRows, contactSearch]);
+
+  const getDraft = (row: WorkerContactRow): WorkerContactDraft =>
+    drafts[row.workerKey] ?? {
+      name: row.name,
+      phone: row.phone,
+      address: row.address,
+    };
+
+  const updateDraftField = (
+    row: WorkerContactRow,
+    field: keyof WorkerContactDraft,
+    value: string
+  ) => {
+    setDrafts((prev) => ({
+      ...prev,
+      [row.workerKey]: {
+        ...(prev[row.workerKey] ?? {
+          name: row.name,
+          phone: row.phone,
+          address: row.address,
+        }),
+        [field]: value,
+      },
+    }));
+  };
+
+  const isRowDirty = (row: WorkerContactRow): boolean => {
+    const d = drafts[row.workerKey];
+    if (!d) return false;
+    return (
+      d.name.trim() !== row.name.trim() ||
+      d.phone.trim() !== row.phone.trim() ||
+      d.address.trim() !== row.address.trim()
+    );
+  };
+
+  const handleSaveRow = async (row: WorkerContactRow) => {
+    if (!onSaveWorkerBiodata) return;
+    const d = getDraft(row);
+    const cleanName = d.name.trim() || row.name;
+    setSavingKey(row.workerKey);
+    try {
+      await onSaveWorkerBiodata({
+        workerKey: row.workerKey,
+        name: cleanName,
+        phone: d.phone.trim(),
+        address: d.address.trim(),
+        roleNote: row.roleNote,
+        lastSheetDate: row.lastSheetDate || getTodayIsoDate(),
+      });
+      setDrafts((prev) => {
+        const next = { ...prev };
+        delete next[row.workerKey];
+        return next;
+      });
+      setSavedKey(row.workerKey);
+      window.setTimeout(() => {
+        setSavedKey((prev) => (prev === row.workerKey ? null : prev));
+      }, 2000);
+    } finally {
+      setSavingKey(null);
+    }
+  };
+
+  const handleAddNewWorker = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSaveWorkerBiodata) return;
+    const cleanName = newName.trim();
+    if (!cleanName) return;
+    const key = normalizeWorkerKey(cleanName);
+    const existing = contactRows.find((r) => r.workerKey === key);
+    setAddingWorker(true);
+    try {
+      await onSaveWorkerBiodata({
+        workerKey: key,
+        name: cleanName,
+        phone: newPhone.trim(),
+        address: newAddress.trim(),
+        roleNote: existing?.roleNote || '',
+        lastSheetDate: existing?.lastSheetDate || getTodayIsoDate(),
+      });
+      setNewName('');
+      setNewPhone('');
+      setNewAddress('');
+      setShowAddForm(false);
+      setSavedKey(key);
+      window.setTimeout(() => {
+        setSavedKey((prev) => (prev === key ? null : prev));
+      }, 2000);
+    } finally {
+      setAddingWorker(false);
+    }
+  };
+
   const ownerLabelByUid = useMemo(() => {
     const map = new Map<string, string>();
     for (const u of effectiveUsers) {
@@ -122,6 +323,28 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
     });
   }, [effectiveSheets, ownerFilter, monthFilter, searchQuery, ownerLabelByUid]);
 
+  const paidEntryIds = useMemo(
+    () => computePaidEntryIds(effectiveEntries, localPayments),
+    [effectiveEntries, localPayments]
+  );
+
+  const paidSheetIds = useMemo(() => {
+    const result = new Set<string>();
+    const entriesBySheet = new Map<string, LedgerEntry[]>();
+    for (const e of effectiveEntries) {
+      const list = entriesBySheet.get(e.sheetId) || [];
+      list.push(e);
+      entriesBySheet.set(e.sheetId, list);
+    }
+    for (const s of effectiveSheets) {
+      const sEntries = entriesBySheet.get(s.id) || [];
+      if (sEntries.length > 0 && sEntries.every((e) => paidEntryIds.has(e.id))) {
+        result.add(s.id);
+      }
+    }
+    return result;
+  }, [effectiveSheets, effectiveEntries, paidEntryIds]);
+
   const totalBricks = filteredSheets.reduce((sum, s) => sum + s.totalBricks, 0);
   const totalAmount = filteredSheets.reduce((sum, s) => sum + s.totalAmount, 0);
 
@@ -134,7 +357,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               {t.adminPanelTitle}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-              {t.sheetsCount(filteredSheets.length)} · {t.workersCount(effectiveWorkers.length)} ·{' '}
+              {t.sheetsCount(filteredSheets.length)} · {t.workersCount(contactRows.length)} ·{' '}
               {t.entriesCount(effectiveEntries.length)}
             </p>
           </div>
@@ -143,7 +366,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
             type="button"
             onClick={() => {
               if (filteredSheets.length === 0) return;
-              void generateAndOpenPdf(() => exportAllSheetsPdf(filteredSheets, lang));
+              void generateAndOpenPdf(() => exportAllSheetsPdf(filteredSheets, lang, paidSheetIds));
             }}
             disabled={filteredSheets.length === 0 || isGenerating}
             className="min-h-[42px] px-4 rounded-xl bg-slate-900 dark:bg-orange-600 text-white text-xs font-semibold hover:bg-slate-800 dark:hover:bg-orange-500 disabled:opacity-40 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
@@ -164,7 +387,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
           <div>
             <div className="text-xs text-slate-500 dark:text-slate-400">{t.navProfiles}</div>
             <div className="text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 mt-0.5">
-              {effectiveWorkers.length}
+              {contactRows.length}
             </div>
           </div>
           <div>
@@ -180,8 +403,281 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
             </div>
           </div>
         </div>
+      </div>
 
-        {/* Filters */}
+      {/* Worker Contacts Directory (Name, Phone, Address) */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4 transition-colors">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
+              {lang === 'bn'
+                ? 'শ্রমিক তালিকা (নাম, ফোন নম্বর ও বাসা)'
+                : 'Worker Contacts (Name, Phone & Address)'}
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              {lang === 'bn'
+                ? 'সেভ করা সব নাম এখানে লিস্ট হবে। ফোন নম্বর একবার সেভ করলে পেমেন্ট করার সময় অটো বসে যাবে।'
+                : 'All saved names appear here. Once saved, phone numbers autofill during payment.'}
+            </p>
+          </div>
+
+          {onSaveWorkerBiodata && (
+            <button
+              type="button"
+              onClick={() => setShowAddForm((prev) => !prev)}
+              className="min-h-[38px] px-3.5 rounded-xl bg-orange-600 text-white text-xs font-semibold hover:bg-orange-500 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              {showAddForm ? (
+                <>
+                  <X className="w-4 h-4" aria-hidden="true" />
+                  <span>{lang === 'bn' ? 'বন্ধ করুন' : 'Close'}</span>
+                </>
+              ) : (
+                <>
+                  <Plus className="w-4 h-4" aria-hidden="true" />
+                  <span>{lang === 'bn' ? 'নতুন শ্রমিক যোগ করুন' : 'Add Worker'}</span>
+                </>
+              )}
+            </button>
+          )}
+        </div>
+
+        {/* Add New Worker Inline Form */}
+        {showAddForm && onSaveWorkerBiodata && (
+          <form
+            onSubmit={handleAddNewWorker}
+            className="rounded-xl border border-orange-200 dark:border-orange-900/60 bg-orange-50/50 dark:bg-orange-950/20 p-3.5 space-y-3"
+          >
+            <div className="text-xs font-bold text-orange-800 dark:text-orange-300">
+              {lang === 'bn' ? 'নতুন শ্রমিকের তথ্য দিন' : 'New Worker Details'}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-1">
+                  <UserIcon className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                  <span>{lang === 'bn' ? 'নাম' : 'Name'}</span>
+                </label>
+                <input
+                  type="text"
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  placeholder={lang === 'bn' ? 'শ্রমিকের নাম লিখুন' : 'Worker name'}
+                  required
+                  className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-1">
+                  <Phone className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                  <span>{lang === 'bn' ? 'ফোন নম্বর' : 'Phone Number'}</span>
+                </label>
+                <input
+                  type="tel"
+                  inputMode="tel"
+                  value={newPhone}
+                  onChange={(e) => setNewPhone(e.target.value)}
+                  placeholder={lang === 'bn' ? '01XXXXXXXXX' : 'Phone number'}
+                  className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-1">
+                  <MapPin className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                  <span>{lang === 'bn' ? 'বাসা / ঠিকানা' : 'Home / Address'}</span>
+                </label>
+                <input
+                  type="text"
+                  value={newAddress}
+                  onChange={(e) => setNewAddress(e.target.value)}
+                  placeholder={lang === 'bn' ? 'গ্রাম / বাসার ঠিকানা' : 'Address / Village'}
+                  className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={addingWorker || !newName.trim()}
+                className="min-h-[38px] px-4 rounded-xl bg-slate-900 dark:bg-orange-600 text-white text-xs font-semibold hover:bg-slate-800 dark:hover:bg-orange-500 disabled:opacity-40 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>
+                  {addingWorker
+                    ? lang === 'bn'
+                      ? 'সেভ হচ্ছে...'
+                      : 'Saving...'
+                    : lang === 'bn'
+                    ? 'সেভ করুন'
+                    : 'Save'}
+                </span>
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* Contact Search */}
+        <div className="relative">
+          <Search
+            className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+            aria-hidden="true"
+          />
+          <input
+            type="text"
+            value={contactSearch}
+            onChange={(e) => setContactSearch(e.target.value)}
+            placeholder={
+              lang === 'bn'
+                ? 'নাম, ফোন নম্বর বা ঠিকানা দিয়ে খুঁজুন...'
+                : 'Search by name, phone, or address...'
+            }
+            className="w-full h-10 pl-9 pr-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
+          />
+        </div>
+
+        {/* Contact List Rows */}
+        {filteredContacts.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-700 p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+            {lang === 'bn'
+              ? 'এখনো কোনো শ্রমিকের নাম পাওয়া যায়নি। হিসাব যোগ করুন বা "নতুন শ্রমিক যোগ করুন" বাটনে ক্লিক করুন।'
+              : 'No workers found yet. Add an entry or click "Add Worker".'}
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {filteredContacts.map((row) => {
+              const draft = getDraft(row);
+              const dirty = isRowDirty(row);
+              const isSaving = savingKey === row.workerKey;
+              const isSaved = savedKey === row.workerKey;
+
+              return (
+                <div
+                  key={row.workerKey}
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/50 p-3 space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="w-7 h-7 rounded-full bg-orange-100 dark:bg-orange-950/60 text-orange-700 dark:text-orange-300 text-xs font-bold flex items-center justify-center shrink-0">
+                        {(row.name || '?').slice(0, 1).toUpperCase()}
+                      </div>
+                      <span className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+                        {row.name}
+                      </span>
+                      {row.entryCount > 0 && (
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                          · {t.entriesCount(row.entryCount)}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      {onOpenWorkerProfile && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenWorkerProfile(row.workerKey)}
+                          className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                          <span>{lang === 'bn' ? 'প্রোফাইল' : 'Profile'}</span>
+                        </button>
+                      )}
+
+                      {onSaveWorkerBiodata && (
+                        <button
+                          type="button"
+                          onClick={() => void handleSaveRow(row)}
+                          disabled={isSaving || (!dirty && !isSaved)}
+                          className={`h-8 px-3 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                            isSaved
+                              ? 'bg-emerald-600 text-white'
+                              : dirty
+                              ? 'bg-slate-900 dark:bg-orange-600 text-white hover:bg-slate-800 dark:hover:bg-orange-500'
+                              : 'bg-slate-200/70 dark:bg-slate-800 text-slate-400 dark:text-slate-500 cursor-default'
+                          }`}
+                        >
+                          {isSaved ? (
+                            <>
+                              <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>{lang === 'bn' ? 'সেভ হয়েছে' : 'Saved'}</span>
+                            </>
+                          ) : (
+                            <>
+                              <Save className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>
+                                {isSaving
+                                  ? lang === 'bn'
+                                    ? 'সেভ...'
+                                    : 'Saving...'
+                                  : lang === 'bn'
+                                  ? 'সেভ'
+                                  : 'Save'}
+                              </span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Three Boxes: Name, Phone Number, Address */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-medium text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                        <UserIcon className="w-3 h-3" aria-hidden="true" />
+                        <span>{lang === 'bn' ? 'নাম' : 'Name'}</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={draft.name}
+                        onChange={(e) => updateDraftField(row, 'name', e.target.value)}
+                        readOnly={!onSaveWorkerBiodata}
+                        placeholder={lang === 'bn' ? 'নাম লিখুন' : 'Name'}
+                        className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-medium text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                        <Phone className="w-3 h-3" aria-hidden="true" />
+                        <span>{lang === 'bn' ? 'ফোন নম্বর' : 'Phone Number'}</span>
+                      </label>
+                      <input
+                        type="tel"
+                        inputMode="tel"
+                        value={draft.phone}
+                        onChange={(e) => updateDraftField(row, 'phone', e.target.value)}
+                        readOnly={!onSaveWorkerBiodata}
+                        placeholder={lang === 'bn' ? 'ফোন নম্বর লিখুন' : '01XXXXXXXXX'}
+                        className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-medium text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                        <MapPin className="w-3 h-3" aria-hidden="true" />
+                        <span>{lang === 'bn' ? 'বাসা কোথায় / ঠিকানা' : 'Home / Address'}</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={draft.address}
+                        onChange={(e) => updateDraftField(row, 'address', e.target.value)}
+                        readOnly={!onSaveWorkerBiodata}
+                        placeholder={lang === 'bn' ? 'বাসা / গ্রামের নাম' : 'Village / Address'}
+                        className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Sheet Filters */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3 transition-colors">
+        <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+          {t.savedSheetsTitle}
+        </h3>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           <div className="relative">
             <Search
@@ -326,9 +822,10 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                                           sheetTitle: s.title || s.sheetDate,
                                           sheetDate: s.sheetDate,
                                           ratePerThousand: s.ratePerThousand,
+                                          paidEntryIds,
                                           lang,
                                         })
-                                      : exportAllSheetsPdf([s], lang)
+                                      : exportAllSheetsPdf([s], lang, paidSheetIds)
                                   );
                                 }}
                                 disabled={isGenerating}

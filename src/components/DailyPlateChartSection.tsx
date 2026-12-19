@@ -2,10 +2,23 @@ import React, { useState } from 'react';
 import { Check, ChevronRight, CloudUpload, FileDown, Wallet } from 'lucide-react';
 import { usePdfViewer } from '../contexts/PdfViewerContext';
 import type { TranslationStrings } from '../i18n/translations';
-import type { Language, PartySummary } from '../types/ledger';
-import { formatCleanNumber, formatSheetDateParts } from '../utils/ledger';
+import type {
+  Language,
+  LedgerEntry,
+  PartySummary,
+  PaymentRecord,
+  WorkerProfileDoc,
+} from '../types/ledger';
+import {
+  formatCleanNumber,
+  formatSheetDateParts,
+  toCalculatedEntries,
+} from '../utils/ledger';
 import type { WorkerPaymentSummary } from '../utils/paidEntriesTracker';
-import { exportDailyPlateChartPdf } from '../utils/pdfReport';
+import {
+  exportCompleteDailyReportPdf,
+  exportDailyPlateChartPdf,
+} from '../utils/pdfReport';
 
 interface DailyPlateChartSectionProps {
   summaries: PartySummary[];
@@ -15,7 +28,11 @@ interface DailyPlateChartSectionProps {
   totalAmount: number;
   lang: Language;
   hasEntries: boolean;
+  allEntries?: LedgerEntry[];
+  allPayments?: PaymentRecord[];
+  workers?: WorkerProfileDoc[];
   workerPaymentMap?: Map<string, WorkerPaymentSummary>;
+  paidEntryIds?: Set<string>;
   onSaveChartToDatabase: () => Promise<string | void>;
   onOpenWorkerProfile: (workerKey: string) => void;
   onPayWorker?: (workerKey: string, workerName: string) => void;
@@ -30,7 +47,11 @@ export const DailyPlateChartSection: React.FC<DailyPlateChartSectionProps> = ({
   totalAmount,
   lang,
   hasEntries,
+  allEntries = [],
+  allPayments = [],
+  workers = [],
   workerPaymentMap,
+  paidEntryIds,
   onSaveChartToDatabase,
   onOpenWorkerProfile,
   onPayWorker,
@@ -72,7 +93,40 @@ export const DailyPlateChartSection: React.FC<DailyPlateChartSectionProps> = ({
           <button
             type="button"
             onClick={() => {
+              const hasDayPayments = allPayments.some((p) => p.paymentDate === sheetDate);
+              if (!hasEntries && !hasDayPayments) return;
+              const calcAll = toCalculatedEntries(allEntries);
+              void generateAndOpenPdf(() =>
+                exportCompleteDailyReportPdf({
+                  sheetDate,
+                  sheetTitle,
+                  allEntries: calcAll,
+                  allPayments,
+                  workers,
+                  paidEntryIds,
+                  lang,
+                })
+              );
+            }}
+            disabled={!hasEntries && !allPayments.some((p) => p.paymentDate === sheetDate)}
+            className="min-h-[44px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-40 transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+          >
+            <FileDown className="w-4 h-4" aria-hidden="true" />
+            <span>
+              {lang === 'bn' ? 'সম্পূর্ণ দিনের PDF' : 'Complete Day PDF'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
               if (summaries.length === 0) return;
+              const paidWorkerKeys = new Set<string>();
+              if (workerPaymentMap) {
+                for (const [k, info] of workerPaymentMap.entries()) {
+                  if (info.isFullyPaid) paidWorkerKeys.add(k);
+                }
+              }
               void generateAndOpenPdf(() =>
                 exportDailyPlateChartPdf({
                   summaries,
@@ -80,6 +134,7 @@ export const DailyPlateChartSection: React.FC<DailyPlateChartSectionProps> = ({
                   sheetDate,
                   totalBricks,
                   totalAmount,
+                  paidWorkerKeys,
                   lang,
                 })
               );
