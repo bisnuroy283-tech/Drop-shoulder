@@ -15,6 +15,11 @@ import {
   X,
 } from 'lucide-react';
 import { BengaliSoftKeyboard } from './BengaliSoftKeyboard';
+import {
+  BengaliModeToggle,
+  BengaliPhoneticSuggestions,
+} from './BengaliPhoneticHelper';
+import { convertCompletedLatinWords } from '../utils/bengaliTransliteration';
 import type { TranslationStrings } from '../i18n/translations';
 import {
   subscribeAdminAllEntries,
@@ -113,6 +118,13 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   const [newAddress, setNewAddress] = useState('');
   const [addingWorker, setAddingWorker] = useState(false);
   const [bnTarget, setBnTarget] = useState<'name' | 'address' | null>(null);
+  const [bnPhonetic, setBnPhonetic] = useState(true);
+  const newNameRef = React.useRef<HTMLInputElement>(null);
+  const newPhoneRef = React.useRef<HTMLInputElement>(null);
+  const newAddressRef = React.useRef<HTMLInputElement>(null);
+  const rowInputRefs = React.useRef<
+    Record<string, { name?: HTMLInputElement | null; phone?: HTMLInputElement | null; address?: HTMLInputElement | null }>
+  >({});
 
   const { generateAndOpenPdf, isGenerating } = usePdfViewer();
 
@@ -240,14 +252,17 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   const handleSaveRow = async (row: WorkerContactRow) => {
     if (!onSaveWorkerBiodata) return;
     const d = getDraft(row);
-    const cleanName = d.name.trim() || row.name;
+    const liveRefs = rowInputRefs.current[row.workerKey];
+    const cleanName = (liveRefs?.name?.value ?? d.name).trim() || row.name;
+    const cleanPhone = (liveRefs?.phone?.value ?? d.phone).trim();
+    const cleanAddress = (liveRefs?.address?.value ?? d.address).trim();
     setSavingKey(row.workerKey);
     try {
       await onSaveWorkerBiodata({
         workerKey: row.workerKey,
         name: cleanName,
-        phone: d.phone.trim(),
-        address: d.address.trim(),
+        phone: cleanPhone,
+        address: cleanAddress,
         roleNote: row.roleNote,
         lastSheetDate: row.lastSheetDate || getTodayIsoDate(),
       });
@@ -268,7 +283,9 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   const handleAddNewWorker = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!onSaveWorkerBiodata) return;
-    const cleanName = newName.trim();
+    const cleanName = (newNameRef.current?.value ?? newName).trim();
+    const cleanPhone = (newPhoneRef.current?.value ?? newPhone).trim();
+    const cleanAddress = (newAddressRef.current?.value ?? newAddress).trim();
     if (!cleanName) return;
     const key = normalizeWorkerKey(cleanName);
     const existing = contactRows.find((r) => r.workerKey === key);
@@ -277,8 +294,8 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
       await onSaveWorkerBiodata({
         workerKey: key,
         name: cleanName,
-        phone: newPhone.trim(),
-        address: newAddress.trim(),
+        phone: cleanPhone,
+        address: cleanAddress,
         roleNote: existing?.roleNote || '',
         lastSheetDate: existing?.lastSheetDate || getTodayIsoDate(),
       });
@@ -455,7 +472,12 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               <div className="text-xs font-bold text-orange-800 dark:text-orange-300">
                 {lang === 'bn' ? 'নতুন শ্রমিকের তথ্য দিন' : 'New Worker Details'}
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <BengaliModeToggle
+                  enabled={bnPhonetic}
+                  onToggle={() => setBnPhonetic((prev) => !prev)}
+                  compact
+                />
                 <button
                   type="button"
                   onClick={() => setBnTarget((prev) => (prev === 'name' ? null : 'name'))}
@@ -489,16 +511,26 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                   <span>{lang === 'bn' ? 'নাম' : 'Name'}</span>
                 </label>
                 <input
+                  ref={newNameRef}
                   type="text"
                   inputMode="text"
                   enterKeyHint="next"
                   value={newName}
-                  onInput={(e) => setNewName(e.currentTarget.value)}
+                  onInput={(e) => {
+                    const v = e.currentTarget.value;
+                    setNewName(bnPhonetic && /\s$/.test(v) ? convertCompletedLatinWords(v) : v);
+                  }}
                   onCompositionEnd={(e) => setNewName(e.currentTarget.value)}
+                  onPaste={() => window.setTimeout(() => setNewName(newNameRef.current?.value ?? ''), 0)}
                   onChange={(e) => setNewName(e.target.value)}
                   placeholder={lang === 'bn' ? 'শ্রমিকের নাম লিখুন' : 'Worker name'}
                   required
                   className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
+                />
+                <BengaliPhoneticSuggestions
+                  value={newName}
+                  enabled={bnPhonetic}
+                  onApply={setNewName}
                 />
               </div>
               <div className="space-y-1">
@@ -507,9 +539,14 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                   <span>{lang === 'bn' ? 'ফোন নম্বর' : 'Phone Number'}</span>
                 </label>
                 <input
+                  ref={newPhoneRef}
                   type="tel"
                   inputMode="tel"
                   value={newPhone}
+                  onInput={(e) => setNewPhone(e.currentTarget.value)}
+                  onCompositionEnd={(e) => setNewPhone(e.currentTarget.value)}
+                  onPaste={() => window.setTimeout(() => setNewPhone(newPhoneRef.current?.value ?? ''), 0)}
+                  onBlur={(e) => setNewPhone(e.currentTarget.value)}
                   onChange={(e) => setNewPhone(e.target.value)}
                   placeholder={lang === 'bn' ? '01XXXXXXXXX' : 'Phone number'}
                   className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono text-slate-900 dark:text-slate-100"
@@ -521,15 +558,25 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                   <span>{lang === 'bn' ? 'বাসা / ঠিকানা' : 'Home / Address'}</span>
                 </label>
                 <input
+                  ref={newAddressRef}
                   type="text"
                   inputMode="text"
                   enterKeyHint="done"
                   value={newAddress}
-                  onInput={(e) => setNewAddress(e.currentTarget.value)}
+                  onInput={(e) => {
+                    const v = e.currentTarget.value;
+                    setNewAddress(bnPhonetic && /\s$/.test(v) ? convertCompletedLatinWords(v) : v);
+                  }}
                   onCompositionEnd={(e) => setNewAddress(e.currentTarget.value)}
+                  onPaste={() => window.setTimeout(() => setNewAddress(newAddressRef.current?.value ?? ''), 0)}
                   onChange={(e) => setNewAddress(e.target.value)}
                   placeholder={lang === 'bn' ? 'গ্রাম / বাসার ঠিকানা' : 'Address / Village'}
                   className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
+                />
+                <BengaliPhoneticSuggestions
+                  value={newAddress}
+                  enabled={bnPhonetic}
+                  onApply={setNewAddress}
                 />
               </div>
             </div>
@@ -684,8 +731,30 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                         <span>{lang === 'bn' ? 'নাম' : 'Name'}</span>
                       </label>
                       <input
+                        ref={(el) => {
+                          rowInputRefs.current[row.workerKey] = {
+                            ...rowInputRefs.current[row.workerKey],
+                            name: el,
+                          };
+                        }}
                         type="text"
+                        inputMode="text"
                         value={draft.name}
+                        onInput={(e) => {
+                          const v = e.currentTarget.value;
+                          updateDraftField(
+                            row,
+                            'name',
+                            bnPhonetic && /\s$/.test(v) ? convertCompletedLatinWords(v) : v
+                          );
+                        }}
+                        onCompositionEnd={(e) => updateDraftField(row, 'name', e.currentTarget.value)}
+                        onPaste={() =>
+                          window.setTimeout(() => {
+                            const val = rowInputRefs.current[row.workerKey]?.name?.value;
+                            if (typeof val === 'string') updateDraftField(row, 'name', val);
+                          }, 0)
+                        }
                         onChange={(e) => updateDraftField(row, 'name', e.target.value)}
                         readOnly={!onSaveWorkerBiodata}
                         placeholder={lang === 'bn' ? 'নাম লিখুন' : 'Name'}
@@ -699,9 +768,24 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                         <span>{lang === 'bn' ? 'ফোন নম্বর' : 'Phone Number'}</span>
                       </label>
                       <input
+                        ref={(el) => {
+                          rowInputRefs.current[row.workerKey] = {
+                            ...rowInputRefs.current[row.workerKey],
+                            phone: el,
+                          };
+                        }}
                         type="tel"
                         inputMode="tel"
                         value={draft.phone}
+                        onInput={(e) => updateDraftField(row, 'phone', e.currentTarget.value)}
+                        onCompositionEnd={(e) => updateDraftField(row, 'phone', e.currentTarget.value)}
+                        onPaste={() =>
+                          window.setTimeout(() => {
+                            const val = rowInputRefs.current[row.workerKey]?.phone?.value;
+                            if (typeof val === 'string') updateDraftField(row, 'phone', val);
+                          }, 0)
+                        }
+                        onBlur={(e) => updateDraftField(row, 'phone', e.currentTarget.value)}
                         onChange={(e) => updateDraftField(row, 'phone', e.target.value)}
                         readOnly={!onSaveWorkerBiodata}
                         placeholder={lang === 'bn' ? 'ফোন নম্বর লিখুন' : '01XXXXXXXXX'}
@@ -715,8 +799,30 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                         <span>{lang === 'bn' ? 'বাসা কোথায় / ঠিকানা' : 'Home / Address'}</span>
                       </label>
                       <input
+                        ref={(el) => {
+                          rowInputRefs.current[row.workerKey] = {
+                            ...rowInputRefs.current[row.workerKey],
+                            address: el,
+                          };
+                        }}
                         type="text"
+                        inputMode="text"
                         value={draft.address}
+                        onInput={(e) => {
+                          const v = e.currentTarget.value;
+                          updateDraftField(
+                            row,
+                            'address',
+                            bnPhonetic && /\s$/.test(v) ? convertCompletedLatinWords(v) : v
+                          );
+                        }}
+                        onCompositionEnd={(e) => updateDraftField(row, 'address', e.currentTarget.value)}
+                        onPaste={() =>
+                          window.setTimeout(() => {
+                            const val = rowInputRefs.current[row.workerKey]?.address?.value;
+                            if (typeof val === 'string') updateDraftField(row, 'address', val);
+                          }, 0)
+                        }
                         onChange={(e) => updateDraftField(row, 'address', e.target.value)}
                         readOnly={!onSaveWorkerBiodata}
                         placeholder={lang === 'bn' ? 'বাসা / গ্রামের নাম' : 'Village / Address'}

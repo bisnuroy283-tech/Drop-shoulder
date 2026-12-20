@@ -501,7 +501,7 @@ export function offlineAddPayment(
         updatedAtMs: now,
       },
     ];
-  } else if (cleanPhone && !existingWorker.phone) {
+  } else if (cleanPhone && existingWorker.phone !== cleanPhone) {
     workers = workers.map((w) =>
       w.workerKey === cleanKey
         ? { ...w, phone: cleanPhone, updatedAtMs: now }
@@ -516,6 +516,58 @@ export function offlineAddPayment(
   };
   saveOfflineWorkspace(next);
   return { next, payment };
+}
+
+export function offlineUpdateWorkerPhone(
+  current: OfflineWorkspaceData,
+  params: {
+    workerKey: string;
+    workerName: string;
+    phone: string;
+    paymentId?: string;
+    dateIso?: string;
+  }
+): OfflineWorkspaceData {
+  const cleanPhone = params.phone.trim().slice(0, 40);
+  if (!cleanPhone) return current;
+  const now = Date.now();
+  const cleanKey = normalizeWorkerKey(params.workerKey || params.workerName || 'worker');
+  const cleanName = params.workerName.trim().slice(0, 120) || 'Worker';
+
+  const existingWorker = current.workers.find((w) => w.workerKey === cleanKey);
+  const workers = existingWorker
+    ? current.workers.map((w) =>
+        w.workerKey === cleanKey ? { ...w, phone: cleanPhone, updatedAtMs: now } : w
+      )
+    : [
+        ...current.workers,
+        {
+          id: makeSafeWorkerDocId(OFFLINE_OWNER_ID, cleanKey),
+          ownerId: OFFLINE_OWNER_ID,
+          workerKey: cleanKey,
+          name: cleanName,
+          phone: cleanPhone,
+          address: '',
+          roleNote: '',
+          lastSheetDate: params.dateIso || new Date().toISOString().slice(0, 10),
+          createdAtMs: now,
+          updatedAtMs: now,
+        },
+      ];
+
+  const payments = params.paymentId
+    ? (current.payments || []).map((p) =>
+        p.id === params.paymentId ? { ...p, workerPhone: cleanPhone } : p
+      )
+    : current.payments || [];
+
+  const next: OfflineWorkspaceData = {
+    ...current,
+    workers,
+    payments,
+  };
+  saveOfflineWorkspace(next);
+  return next;
 }
 
 export function offlineDeletePayment(

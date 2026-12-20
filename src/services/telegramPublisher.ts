@@ -571,6 +571,7 @@ export async function flushTelegramOutbox(): Promise<TelegramFlushSummary> {
         res.code === 'TELEGRAM_NETWORK_ERROR' ||
         res.code === 'TELEGRAM_BAD_RESPONSE' ||
         res.code === 'TELEGRAM_NOT_CONFIGURED' ||
+        res.code === 'TELEGRAM_PHOTO_ERROR' ||
         res.code === 'NOT_SIGNED_IN' ||
         res.code === 'UNAUTHORIZED' ||
         res.code === 'RATE_LIMITED'

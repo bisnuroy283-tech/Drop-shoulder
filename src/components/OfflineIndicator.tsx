@@ -49,9 +49,12 @@ export const OfflineIndicator: React.FC<{ lang?: Language }> = ({ lang = 'bn' })
   }
 
   return (
-    <div
+    <button
+      type="button"
+      onClick={() => window.dispatchEvent(new CustomEvent('telegram-manual-flush'))}
       role="status"
-      className="no-print fixed bottom-20 md:bottom-4 left-4 z-50 flex items-center gap-2 rounded-xl bg-sky-600 text-white px-3.5 py-2 text-xs font-semibold shadow-md"
+      title={lang === 'bn' ? 'এখনই Telegram-এ পাঠান' : 'Retry Telegram sync now'}
+      className="no-print fixed bottom-20 md:bottom-4 left-4 z-50 flex items-center gap-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white px-3.5 py-2 text-xs font-semibold shadow-md cursor-pointer"
     >
       <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
       <span>
@@ -59,6 +62,6 @@ export const OfflineIndicator: React.FC<{ lang?: Language }> = ({ lang = 'bn' })
           ? `Telegram-এ ${pendingCount}টি হিসাব পাঠানো হচ্ছে...`
           : `Syncing ${pendingCount} queued items to Telegram...`}
       </span>
-    </div>
+    </button>
   );
 };

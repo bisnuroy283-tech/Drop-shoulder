@@ -921,7 +921,7 @@ export async function addCloudPayment(params: {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-    } else if (cleanPhone && !String(workerSnap.data().phone || '').trim()) {
+    } else if (cleanPhone && cleanPhone !== String(workerSnap.data().phone || '').trim()) {
       await updateDoc(workerRef, {
         phone: cleanPhone,
         updatedAt: serverTimestamp(),

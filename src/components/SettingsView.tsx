@@ -637,7 +637,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {/* Admin Panel (Password-Protected API Settings) */}
         <AdminApiPanel
           lang={lang}
-          onConfigUpdated={() => void refreshTelegramDiagnostics()}
+          onConfigUpdated={() => {
+            void refreshTelegramDiagnostics();
+            window.dispatchEvent(new CustomEvent('telegram-manual-flush'));
+          }}
         />
 
         {/* Account Section */}

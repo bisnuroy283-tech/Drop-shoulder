@@ -12,6 +12,11 @@ import {
   X,
 } from 'lucide-react';
 import { BengaliSoftKeyboard } from './BengaliSoftKeyboard';
+import {
+  BengaliModeToggle,
+  BengaliPhoneticSuggestions,
+} from './BengaliPhoneticHelper';
+import { convertCompletedLatinWords } from '../utils/bengaliTransliteration';
 import { usePdfViewer } from '../contexts/PdfViewerContext';
 import type { TranslationStrings } from '../i18n/translations';
 import type {
@@ -72,6 +77,13 @@ interface PaymentModalProps {
     deductionAmount?: number;
     remainingDueOverride?: number;
   }) => Promise<PaymentRecord>;
+  onUpdateWorkerPhone?: (params: {
+    workerKey: string;
+    workerName: string;
+    phone: string;
+    paymentId?: string;
+    dateIso?: string;
+  }) => void;
   t: TranslationStrings;
 }
 
@@ -82,6 +94,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   canPostTelegram = false,
   onClose,
   onSubmitPayment,
+  onUpdateWorkerPhone,
   t,
 }) => {
   const { generateAndOpenPdf } = usePdfViewer();
@@ -92,6 +105,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const [paymentDate, setPaymentDate] = useState(() => getTodayIsoDate());
   const [note, setNote] = useState('');
   const [showBnNoteKb, setShowBnNoteKb] = useState(false);
+  const [noteBnPhonetic, setNoteBnPhonetic] = useState(lang === 'bn');
   const noteInputRef = React.useRef<HTMLInputElement>(null);
   const payPhoneInputRef = React.useRef<HTMLInputElement>(null);
   const receiptPhoneInputRef = React.useRef<HTMLInputElement>(null);
@@ -141,6 +155,15 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       });
       receiptPhoneInputRef.current?.focus();
       return;
+    }
+    if (onUpdateWorkerPhone && target) {
+      onUpdateWorkerPhone({
+        workerKey: target.workerKey,
+        workerName: target.workerName,
+        phone: livePhone,
+        paymentId: savedReceipt.payment.id,
+        dateIso: savedReceipt.payment.paymentDate,
+      });
     }
     const lockId = savedReceipt.payment.id;
     if (hasSmsBeenSentForId(lockId) || !tryAcquireSmsLock(lockId)) {
@@ -543,7 +566,19 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                         }
                       }, 0);
                     }}
-                    onBlur={(e) => setReceiptPhone(e.currentTarget.value)}
+                    onBlur={(e) => {
+                      const val = e.currentTarget.value.trim();
+                      setReceiptPhone(val);
+                      if (val && onUpdateWorkerPhone && target) {
+                        onUpdateWorkerPhone({
+                          workerKey: target.workerKey,
+                          workerName: target.workerName,
+                          phone: val,
+                          paymentId: savedReceipt.payment.id,
+                          dateIso: savedReceipt.payment.paymentDate,
+                        });
+                      }
+                    }}
                     onChange={(e) => setReceiptPhone(e.target.value)}
                     placeholder={t.phonePlaceholder}
                     className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 tabular-nums"
@@ -1058,18 +1093,25 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                   >
                     {t.paymentNoteLabel}
                   </label>
-                  <button
-                    type="button"
-                    onClick={() => setShowBnNoteKb((prev) => !prev)}
-                    className={`h-7 px-2.5 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
-                      showBnNoteKb
-                        ? 'bg-orange-600 border-orange-600 text-white'
-                        : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
-                    }`}
-                  >
-                    <Keyboard className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>বাংলা কিবোর্ড</span>
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <BengaliModeToggle
+                      enabled={noteBnPhonetic}
+                      onToggle={() => setNoteBnPhonetic((prev) => !prev)}
+                      compact
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowBnNoteKb((prev) => !prev)}
+                      className={`h-7 px-2.5 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+                        showBnNoteKb
+                          ? 'bg-orange-600 border-orange-600 text-white'
+                          : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      <Keyboard className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>বাংলা কিবোর্ড</span>
+                    </button>
+                  </div>
                 </div>
                 <input
                   ref={noteInputRef}
@@ -1079,7 +1121,10 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                   enterKeyHint="done"
                   maxLength={240}
                   value={note}
-                  onInput={(e) => setNote(e.currentTarget.value)}
+                  onInput={(e) => {
+                    const v = e.currentTarget.value;
+                    setNote(noteBnPhonetic && /\s$/.test(v) ? convertCompletedLatinWords(v) : v);
+                  }}
                   onCompositionEnd={(e) => setNote(e.currentTarget.value)}
                   onPaste={() => {
                     window.setTimeout(() => {
@@ -1089,6 +1134,11 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                   onChange={(e) => setNote(e.target.value)}
                   placeholder={t.paymentNotePlaceholder}
                   className="w-full h-11 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100"
+                />
+                <BengaliPhoneticSuggestions
+                  value={note}
+                  enabled={noteBnPhonetic}
+                  onApply={setNote}
                 />
                 {showBnNoteKb && (
                   <BengaliSoftKeyboard

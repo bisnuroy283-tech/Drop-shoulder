@@ -2,6 +2,11 @@ import React, { useMemo, useState } from 'react';
 import { Calendar, Download, FileDown, Plus, Trash2 } from 'lucide-react';
 import { usePdfViewer } from '../contexts/PdfViewerContext';
 import { saveBlobToDevice } from '../utils/nativeFileDownload';
+import {
+  BengaliModeToggle,
+  BengaliPhoneticSuggestions,
+} from './BengaliPhoneticHelper';
+import { convertCompletedLatinWords } from '../utils/bengaliTransliteration';
 import type { TranslationStrings } from '../i18n/translations';
 import type {
   Language,
@@ -57,6 +62,7 @@ export const SheetsTabView: React.FC<SheetsTabViewProps> = ({
   const [newDate, setNewDate] = useState(() => getTodayIsoDate());
   const [creating, setCreating] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [bnPhonetic, setBnPhonetic] = useState(lang === 'bn');
 
   const paidEntryIds = useMemo(
     () => computePaidEntryIds(allEntries, allPayments),
@@ -182,20 +188,38 @@ export const SheetsTabView: React.FC<SheetsTabViewProps> = ({
             className="pt-4 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-[1fr_auto_auto] gap-3 items-end"
           >
             <div>
-              <label
-                htmlFor="new-sheet-title"
-                className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
-              >
-                {t.sheetTitleLabel}
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label
+                  htmlFor="new-sheet-title"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-400"
+                >
+                  {t.sheetTitleLabel}
+                </label>
+                <BengaliModeToggle
+                  enabled={bnPhonetic}
+                  onToggle={() => setBnPhonetic((prev) => !prev)}
+                  compact
+                />
+              </div>
               <input
                 id="new-sheet-title"
                 type="text"
+                inputMode="text"
                 maxLength={120}
                 value={newTitle}
+                onInput={(e) => {
+                  const v = e.currentTarget.value;
+                  setNewTitle(bnPhonetic && /\s$/.test(v) ? convertCompletedLatinWords(v) : v);
+                }}
+                onCompositionEnd={(e) => setNewTitle(e.currentTarget.value)}
                 onChange={(e) => setNewTitle(e.target.value)}
                 placeholder={t.sheetTitlePlaceholder}
                 className="w-full h-11 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-semibold text-slate-900 dark:text-slate-100"
+              />
+              <BengaliPhoneticSuggestions
+                value={newTitle}
+                enabled={bnPhonetic}
+                onApply={setNewTitle}
               />
             </div>
 

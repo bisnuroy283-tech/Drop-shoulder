@@ -9,6 +9,11 @@ import {
 } from '../utils/ledger';
 import { NumberWheelPicker } from './NumberWheelPicker';
 import { BengaliSoftKeyboard } from './BengaliSoftKeyboard';
+import {
+  BengaliModeToggle,
+  BengaliPhoneticSuggestions,
+} from './BengaliPhoneticHelper';
+import { convertCompletedLatinWords } from '../utils/bengaliTransliteration';
 
 interface EntryFormProps {
   rate: number;
@@ -31,6 +36,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
   const [keepNumbers, setKeepNumbers] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [showBnKeyboard, setShowBnKeyboard] = useState(false);
+  const [bnPhonetic, setBnPhonetic] = useState(true);
   const [errorKind, setErrorKind] = useState<'name' | 'numbers' | null>(null);
 
   const nameInputRef = useRef<HTMLInputElement>(null);
@@ -172,18 +178,25 @@ export const EntryForm: React.FC<EntryFormProps> = ({
             >
               {t.nameLabel}
             </label>
-            <button
-              type="button"
-              onClick={() => setShowBnKeyboard((prev) => !prev)}
-              className={`h-7 px-2.5 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
-                showBnKeyboard
-                  ? 'bg-orange-600 border-orange-600 text-white'
-                  : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700'
-              }`}
-            >
-              <Keyboard className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>বাংলা কিবোর্ড</span>
-            </button>
+            <div className="flex items-center gap-1.5">
+              <BengaliModeToggle
+                enabled={bnPhonetic}
+                onToggle={() => setBnPhonetic((prev) => !prev)}
+                compact
+              />
+              <button
+                type="button"
+                onClick={() => setShowBnKeyboard((prev) => !prev)}
+                className={`h-7 px-2.5 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                  showBnKeyboard
+                    ? 'bg-orange-600 border-orange-600 text-white'
+                    : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700'
+                }`}
+              >
+                <Keyboard className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>বাংলা কিবোর্ড</span>
+              </button>
+            </div>
           </div>
           <input
             ref={nameInputRef}
@@ -203,14 +216,28 @@ export const EntryForm: React.FC<EntryFormProps> = ({
               if (errorKind && nextVal.trim()) setErrorKind(null);
             }}
             onInput={(e) => {
-              const nextVal = e.currentTarget.value;
+              let nextVal = e.currentTarget.value;
+              if (!isComposingRef.current && bnPhonetic && /\s$/.test(nextVal)) {
+                const converted = convertCompletedLatinWords(nextVal);
+                if (converted !== nextVal) {
+                  nextVal = converted;
+                  e.currentTarget.value = converted;
+                }
+              }
               if (!isComposingRef.current) {
                 setName(nextVal);
               }
               if (errorKind && nextVal.trim()) setErrorKind(null);
             }}
             onChange={(e) => {
-              const nextVal = e.target.value;
+              let nextVal = e.target.value;
+              if (!isComposingRef.current && bnPhonetic && /\s$/.test(nextVal)) {
+                const converted = convertCompletedLatinWords(nextVal);
+                if (converted !== nextVal) {
+                  nextVal = converted;
+                  if (nameInputRef.current) nameInputRef.current.value = converted;
+                }
+              }
               if (!isComposingRef.current) {
                 setName(nextVal);
               }
@@ -229,8 +256,20 @@ export const EntryForm: React.FC<EntryFormProps> = ({
               setName(blurredVal);
               if (errorKind && blurredVal.trim()) setErrorKind(null);
             }}
-            placeholder={t.namePlaceholder}
+            placeholder={
+              bnPhonetic
+                ? `${t.namePlaceholder} (যেমন: tapos → তাপস)`
+                : t.namePlaceholder
+            }
             className="w-full h-11 px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-semibold text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-orange-600/20 focus:border-orange-600 transition-colors"
+          />
+          <BengaliPhoneticSuggestions
+            value={name}
+            enabled={bnPhonetic}
+            onApply={(nextVal) => {
+              setNameEverywhere(nextVal);
+              nameInputRef.current?.focus();
+            }}
           />
           {showBnKeyboard && (
             <BengaliSoftKeyboard

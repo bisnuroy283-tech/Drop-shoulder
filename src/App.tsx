@@ -60,6 +60,7 @@ import {
   offlineSyncDailyChart,
   offlineUpdateEntry,
   offlineUpdateSheetMeta,
+  offlineUpdateWorkerPhone,
   saveOfflineWorkspace,
   type OfflineWorkspaceData,
 } from './services/localOfflineLedger';
@@ -337,6 +338,8 @@ export default function App() {
 
     runAutoSync();
     window.addEventListener('online', handleOnline);
+    window.addEventListener('focus', runAutoSync);
+    window.addEventListener('telegram-manual-flush', runAutoSync);
     document.addEventListener('visibilitychange', handleVisibility);
     const intervalId = window.setInterval(runAutoSync, 25000);
 
@@ -344,6 +347,8 @@ export default function App() {
       if (retryTimer) window.clearTimeout(retryTimer);
       window.clearInterval(intervalId);
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener('focus', runAutoSync);
+      window.removeEventListener('telegram-manual-flush', runAutoSync);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [lang]);
@@ -850,6 +855,33 @@ export default function App() {
       }
     } catch (err) {
       setSyncError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleUpdateWorkerPhone = (params: {
+    workerKey: string;
+    workerName: string;
+    phone: string;
+    paymentId?: string;
+    dateIso?: string;
+  }) => {
+    const cleanPhone = params.phone.trim();
+    if (!cleanPhone) return;
+    if (isUsingOffline) {
+      setOfflineData((prev) => offlineUpdateWorkerPhone(prev, params));
+    } else if (user) {
+      const existing = workers.find(
+        (w) => w.workerKey === normalizeWorkerKey(params.workerKey || params.workerName)
+      );
+      void saveCloudWorkerBiodata({
+        ownerId: user.uid,
+        workerKey: normalizeWorkerKey(params.workerKey || params.workerName),
+        name: existing?.name || params.workerName,
+        phone: cleanPhone,
+        address: existing?.address || '',
+        roleNote: existing?.roleNote || '',
+        lastSheetDate: existing?.lastSheetDate || params.dateIso || getTodayIsoDate(),
+      }).catch(() => {});
     }
   };
 
@@ -1534,6 +1566,7 @@ export default function App() {
         canPostTelegram={true}
         onClose={() => setPaymentModalTarget(null)}
         onSubmitPayment={handleSubmitPayment}
+        onUpdateWorkerPhone={handleUpdateWorkerPhone}
         t={t}
       />
 

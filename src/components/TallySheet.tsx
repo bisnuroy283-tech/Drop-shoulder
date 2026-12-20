@@ -12,6 +12,12 @@ import {
   X,
 } from 'lucide-react';
 import { usePdfViewer } from '../contexts/PdfViewerContext';
+import { saveBlobToDevice } from '../utils/nativeFileDownload';
+import {
+  BengaliModeToggle,
+  BengaliPhoneticSuggestions,
+} from './BengaliPhoneticHelper';
+import { convertCompletedLatinWords } from '../utils/bengaliTransliteration';
 import type { TranslationStrings } from '../i18n/translations';
 import type { CalculatedEntry, Language } from '../types/ledger';
 import {
@@ -71,6 +77,7 @@ export const TallySheet: React.FC<TallySheetProps> = ({
   const [editQty2, setEditQty2] = useState('');
   const [confirmClear, setConfirmClear] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [bnPhonetic, setBnPhonetic] = useState(true);
 
   const filteredTotalBricks = entries.reduce((sum, e) => sum + e.totalBricks, 0);
   const filteredTotalAmount = entries.reduce((sum, e) => sum + e.totalAmount, 0);
@@ -110,14 +117,7 @@ export const TallySheet: React.FC<TallySheetProps> = ({
     if (entries.length === 0) return;
     const csv = buildCsvContent(entries, rate, sheetTitle, sheetDate);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `brick-kiln-sheet-${sheetDate}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    void saveBlobToDevice(blob, `brick-kiln-sheet-${sheetDate}.csv`, 'text/csv');
   };
 
   const handleExportPdf = () => {
@@ -232,31 +232,50 @@ export const TallySheet: React.FC<TallySheetProps> = ({
 
         {/* Search Filter */}
         {allEntriesCount > 0 && (
-          <div className="relative">
-            <Search
-              className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-              aria-hidden="true"
-            />
-            <input
-              type="text"
-              inputMode="text"
+          <div>
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1">
+                <Search
+                  className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <input
+                  type="text"
+                  inputMode="text"
+                  value={searchQuery}
+                  onInput={(e) => {
+                    const v = e.currentTarget.value;
+                    onSearchChange(
+                      bnPhonetic && /\s$/.test(v) ? convertCompletedLatinWords(v) : v
+                    );
+                  }}
+                  onCompositionEnd={(e) => onSearchChange(e.currentTarget.value)}
+                  onChange={(e) => onSearchChange(e.target.value)}
+                  placeholder={t.searchPlaceholder}
+                  className="w-full h-11 pl-10 pr-9 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-orange-600/20 focus:border-orange-600 transition-colors"
+                />
+                {isFiltered && (
+                  <button
+                    type="button"
+                    onClick={() => onSearchChange('')}
+                    aria-label={t.clearFilter}
+                    className="w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+              <BengaliModeToggle
+                enabled={bnPhonetic}
+                onToggle={() => setBnPhonetic((prev) => !prev)}
+                compact
+              />
+            </div>
+            <BengaliPhoneticSuggestions
               value={searchQuery}
-              onInput={(e) => onSearchChange(e.currentTarget.value)}
-              onCompositionEnd={(e) => onSearchChange(e.currentTarget.value)}
-              onChange={(e) => onSearchChange(e.target.value)}
-              placeholder={t.searchPlaceholder}
-              className="w-full h-11 pl-10 pr-9 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-orange-600/20 focus:border-orange-600 transition-colors"
+              enabled={bnPhonetic}
+              onApply={onSearchChange}
             />
-            {isFiltered && (
-              <button
-                type="button"
-                onClick={() => onSearchChange('')}
-                aria-label={t.clearFilter}
-                className="w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
-              >
-                <X className="w-4 h-4" aria-hidden="true" />
-              </button>
-            )}
           </div>
         )}
       </div>
@@ -332,10 +351,20 @@ export const TallySheet: React.FC<TallySheetProps> = ({
                           inputMode="text"
                           value={editName}
                           maxLength={120}
-                          onInput={(e) => setEditName(e.currentTarget.value)}
+                          onInput={(e) => {
+                            const v = e.currentTarget.value;
+                            setEditName(
+                              bnPhonetic && /\s$/.test(v) ? convertCompletedLatinWords(v) : v
+                            );
+                          }}
                           onCompositionEnd={(e) => setEditName(e.currentTarget.value)}
                           onChange={(e) => setEditName(e.target.value)}
                           className="w-full h-9 px-2.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-900 dark:text-slate-100"
+                        />
+                        <BengaliPhoneticSuggestions
+                          value={editName}
+                          enabled={bnPhonetic}
+                          onApply={setEditName}
                         />
                       </td>
                       <td className="py-2.5 px-2">

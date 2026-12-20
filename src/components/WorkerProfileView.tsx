@@ -14,6 +14,12 @@ import {
 } from 'lucide-react';
 import { usePdfViewer } from '../contexts/PdfViewerContext';
 import { saveBlobToDevice } from '../utils/nativeFileDownload';
+import { BengaliSoftKeyboard } from './BengaliSoftKeyboard';
+import {
+  BengaliModeToggle,
+  BengaliPhoneticSuggestions,
+} from './BengaliPhoneticHelper';
+import { convertCompletedLatinWords } from '../utils/bengaliTransliteration';
 import type { TranslationStrings } from '../i18n/translations';
 import type {
   Language,
@@ -110,6 +116,12 @@ export const WorkerProfileView: React.FC<WorkerProfileViewProps> = ({
   const [bioAddress, setBioAddress] = useState(workerProfile?.address || '');
   const [bioRole, setBioRole] = useState(workerProfile?.roleNote || '');
   const [bioSaving, setBioSaving] = useState(false);
+  const [bioBnPhonetic, setBioBnPhonetic] = useState(lang === 'bn');
+  const [bioKbTarget, setBioKbTarget] = useState<'name' | 'address' | 'role' | null>(null);
+  const bioNameRef = React.useRef<HTMLInputElement>(null);
+  const bioPhoneRef = React.useRef<HTMLInputElement>(null);
+  const bioAddressRef = React.useRef<HTMLInputElement>(null);
+  const bioRoleRef = React.useRef<HTMLInputElement>(null);
 
   const [period, setPeriod] = useState<WorkerPeriodFilter>('all');
   const [selectedMonth, setSelectedMonth] = useState<string>(() =>
@@ -257,12 +269,16 @@ export const WorkerProfileView: React.FC<WorkerProfileViewProps> = ({
     if (bioSaving) return;
     setBioSaving(true);
     try {
+      const liveName = (bioNameRef.current?.value ?? bioName).trim() || displayName;
+      const livePhone = (bioPhoneRef.current?.value ?? bioPhone).trim();
+      const liveAddress = (bioAddressRef.current?.value ?? bioAddress).trim();
+      const liveRole = (bioRoleRef.current?.value ?? bioRole).trim();
       await onSaveBiodata({
         workerKey,
-        name: bioName.trim() || displayName,
-        phone: bioPhone,
-        address: bioAddress,
-        roleNote: bioRole,
+        name: liveName,
+        phone: livePhone,
+        address: liveAddress,
+        roleNote: liveRole,
         lastSheetDate: lastDate || getTodayIsoDate(),
       });
       setEditingBio(false);
@@ -511,16 +527,58 @@ export const WorkerProfileView: React.FC<WorkerProfileViewProps> = ({
 
         {editingBio ? (
           <form onSubmit={(e) => void handleSaveBio(e)} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2 pb-1">
+              <BengaliModeToggle
+                enabled={bioBnPhonetic}
+                onToggle={() => setBioBnPhonetic((prev) => !prev)}
+                compact
+              />
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { id: 'name', label: 'নাম (বাংলা)' },
+                    { id: 'address', label: 'ঠিকানা (বাংলা)' },
+                    { id: 'role', label: 'নোট (বাংলা)' },
+                  ] as const
+                ).map((btn) => (
+                  <button
+                    key={btn.id}
+                    type="button"
+                    onClick={() => setBioKbTarget((prev) => (prev === btn.id ? null : btn.id))}
+                    className={`h-7 px-2 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                      bioKbTarget === btn.id
+                        ? 'bg-orange-600 border-orange-600 text-white'
+                        : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    {btn.label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <div>
               <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
                 {t.nameLabel}
               </label>
               <input
+                ref={bioNameRef}
                 type="text"
+                inputMode="text"
                 maxLength={120}
                 value={bioName}
+                onInput={(e) => {
+                  const v = e.currentTarget.value;
+                  setBioName(bioBnPhonetic && /\s$/.test(v) ? convertCompletedLatinWords(v) : v);
+                }}
+                onCompositionEnd={(e) => setBioName(e.currentTarget.value)}
+                onPaste={() => window.setTimeout(() => setBioName(bioNameRef.current?.value ?? ''), 0)}
                 onChange={(e) => setBioName(e.target.value)}
                 className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100"
+              />
+              <BengaliPhoneticSuggestions
+                value={bioName}
+                enabled={bioBnPhonetic}
+                onApply={setBioName}
               />
             </div>
             <div>
@@ -528,12 +586,18 @@ export const WorkerProfileView: React.FC<WorkerProfileViewProps> = ({
                 {t.phoneLabel}
               </label>
               <input
-                type="text"
+                ref={bioPhoneRef}
+                type="tel"
+                inputMode="tel"
                 maxLength={40}
                 value={bioPhone}
+                onInput={(e) => setBioPhone(e.currentTarget.value)}
+                onCompositionEnd={(e) => setBioPhone(e.currentTarget.value)}
+                onPaste={() => window.setTimeout(() => setBioPhone(bioPhoneRef.current?.value ?? ''), 0)}
+                onBlur={(e) => setBioPhone(e.currentTarget.value)}
                 onChange={(e) => setBioPhone(e.target.value)}
                 placeholder={t.phonePlaceholder}
-                className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100"
+                className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono text-slate-900 dark:text-slate-100"
               />
             </div>
             <div>
@@ -541,12 +605,25 @@ export const WorkerProfileView: React.FC<WorkerProfileViewProps> = ({
                 {t.addressLabel}
               </label>
               <input
+                ref={bioAddressRef}
                 type="text"
+                inputMode="text"
                 maxLength={240}
                 value={bioAddress}
+                onInput={(e) => {
+                  const v = e.currentTarget.value;
+                  setBioAddress(bioBnPhonetic && /\s$/.test(v) ? convertCompletedLatinWords(v) : v);
+                }}
+                onCompositionEnd={(e) => setBioAddress(e.currentTarget.value)}
+                onPaste={() => window.setTimeout(() => setBioAddress(bioAddressRef.current?.value ?? ''), 0)}
                 onChange={(e) => setBioAddress(e.target.value)}
                 placeholder={t.addressPlaceholder}
                 className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100"
+              />
+              <BengaliPhoneticSuggestions
+                value={bioAddress}
+                enabled={bioBnPhonetic}
+                onApply={setBioAddress}
               />
             </div>
             <div>
@@ -554,18 +631,51 @@ export const WorkerProfileView: React.FC<WorkerProfileViewProps> = ({
                 {t.roleNoteLabel}
               </label>
               <input
+                ref={bioRoleRef}
                 type="text"
+                inputMode="text"
                 maxLength={240}
                 value={bioRole}
+                onInput={(e) => {
+                  const v = e.currentTarget.value;
+                  setBioRole(bioBnPhonetic && /\s$/.test(v) ? convertCompletedLatinWords(v) : v);
+                }}
+                onCompositionEnd={(e) => setBioRole(e.currentTarget.value)}
+                onPaste={() => window.setTimeout(() => setBioRole(bioRoleRef.current?.value ?? ''), 0)}
                 onChange={(e) => setBioRole(e.target.value)}
                 placeholder={t.roleNotePlaceholder}
                 className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100"
               />
+              <BengaliPhoneticSuggestions
+                value={bioRole}
+                enabled={bioBnPhonetic}
+                onApply={setBioRole}
+              />
             </div>
+            {bioKbTarget && (
+              <div className="sm:col-span-2">
+                <BengaliSoftKeyboard
+                  onInsert={(ch) => {
+                    if (bioKbTarget === 'name') setBioName((prev) => `${prev}${ch}`);
+                    else if (bioKbTarget === 'address') setBioAddress((prev) => `${prev}${ch}`);
+                    else setBioRole((prev) => `${prev}${ch}`);
+                  }}
+                  onBackspace={() => {
+                    if (bioKbTarget === 'name') setBioName((prev) => Array.from(prev).slice(0, -1).join(''));
+                    else if (bioKbTarget === 'address') setBioAddress((prev) => Array.from(prev).slice(0, -1).join(''));
+                    else setBioRole((prev) => Array.from(prev).slice(0, -1).join(''));
+                  }}
+                  onClose={() => setBioKbTarget(null)}
+                />
+              </div>
+            )}
             <div className="sm:col-span-2 flex items-center justify-end gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => setEditingBio(false)}
+                onClick={() => {
+                  setBioKbTarget(null);
+                  setEditingBio(false);
+                }}
                 className="min-h-[40px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
               >
                 {t.cancelAction}

@@ -1,5 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Calendar, ChevronLeft, ChevronRight } from 'lucide-react';
+import {
+  BengaliModeToggle,
+  BengaliPhoneticSuggestions,
+} from './BengaliPhoneticHelper';
+import { convertCompletedLatinWords } from '../utils/bengaliTransliteration';
 import type { TranslationStrings } from '../i18n/translations';
 import type { Language } from '../types/ledger';
 import {
@@ -25,6 +30,7 @@ export const SheetDateHeader: React.FC<SheetDateHeaderProps> = ({
   onDateChange,
   t,
 }) => {
+  const [bnPhonetic, setBnPhonetic] = useState(lang === 'bn');
   const parts = formatSheetDateParts(sheetDate, lang);
   const todayIso = getTodayIsoDate();
   const isToday = parts.isoDate === todayIso;
@@ -136,20 +142,38 @@ export const SheetDateHeader: React.FC<SheetDateHeaderProps> = ({
 
       {/* Sheet Title */}
       <div className="no-print pt-2.5 border-t border-slate-100 dark:border-slate-800">
-        <label
-          htmlFor="sheet-title-input"
-          className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5"
-        >
-          {t.sheetTitleLabel}
-        </label>
+        <div className="flex items-center justify-between gap-2 mb-1.5">
+          <label
+            htmlFor="sheet-title-input"
+            className="block text-xs font-medium text-slate-500 dark:text-slate-400"
+          >
+            {t.sheetTitleLabel}
+          </label>
+          <BengaliModeToggle
+            enabled={bnPhonetic}
+            onToggle={() => setBnPhonetic((prev) => !prev)}
+            compact
+          />
+        </div>
         <input
           id="sheet-title-input"
           type="text"
+          inputMode="text"
           maxLength={120}
           value={title}
+          onInput={(e) => {
+            const v = e.currentTarget.value;
+            onTitleChange(bnPhonetic && /\s$/.test(v) ? convertCompletedLatinWords(v) : v);
+          }}
+          onCompositionEnd={(e) => onTitleChange(e.currentTarget.value)}
           onChange={(e) => onTitleChange(e.target.value)}
           placeholder={t.sheetTitlePlaceholder}
           className="w-full h-11 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950 text-sm font-semibold text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-orange-600/20 focus:border-orange-600 transition-colors"
+        />
+        <BengaliPhoneticSuggestions
+          value={title}
+          enabled={bnPhonetic}
+          onApply={onTitleChange}
         />
       </div>
     </section>
