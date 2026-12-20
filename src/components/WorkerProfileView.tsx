@@ -13,6 +13,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { usePdfViewer } from '../contexts/PdfViewerContext';
+import { saveBlobToDevice } from '../utils/nativeFileDownload';
 import type { TranslationStrings } from '../i18n/translations';
 import type {
   Language,
@@ -293,14 +294,8 @@ export const WorkerProfileView: React.FC<WorkerProfileViewProps> = ({
       workerProfile?.roleNote
     );
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `worker-${workerKey.replace(/[^a-z0-9]/gi, '-')}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    const fileName = `worker-${workerKey.replace(/[^a-z0-9]/gi, '-')}.csv`;
+    void saveBlobToDevice(blob, fileName, 'text/csv');
   };
 
   const handlePdf = () => {

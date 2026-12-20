@@ -1,5 +1,15 @@
-import React, { useEffect, useState } from 'react';
-import { Check, Download, FileText, Loader2, Printer, Share2, X } from 'lucide-react';
+import React, { useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  Download,
+  ExternalLink,
+  FileText,
+  Loader2,
+  Printer,
+  Share2,
+  X,
+} from 'lucide-react';
 import { usePdfViewer } from '../contexts/PdfViewerContext';
 import type { TranslationStrings } from '../i18n/translations';
 import {
@@ -7,37 +17,62 @@ import {
   sharePdfResult,
   triggerInAppPdfDownload,
 } from '../utils/pdfReport';
+import {
+  canUseNativeOpenFile,
+  isNativeApkRuntime,
+  openSavedNativeFile,
+  requestDeviceFilePermission,
+} from '../utils/nativeFileDownload';
 
 interface PdfPreviewModalProps {
   t: TranslationStrings;
 }
 
 export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({ t }) => {
-  const { activePdf, isGenerating, pdfError, closePdf, clearPdfError } = usePdfViewer();
-  const [downloadFeedback, setDownloadFeedback] = useState(false);
+  const {
+    activePdf,
+    isGenerating,
+    pdfError,
+    lastDownloadResult,
+    setLastDownloadResult,
+    closePdf,
+    clearPdfError,
+  } = usePdfViewer();
+  const [downloading, setDownloading] = useState(false);
+  const [sharing, setSharing] = useState(false);
 
-  useEffect(() => {
-    if (!activePdf) {
-      setDownloadFeedback(false);
-      return;
-    }
-    setDownloadFeedback(true);
-    const timer = window.setTimeout(() => setDownloadFeedback(false), 5000);
-    return () => window.clearTimeout(timer);
-  }, [activePdf]);
+  const isBn = t.downloadPdfNow.includes('পিডিএফ') || t.print.includes('প্রিন্ট');
 
   const handleDownloadClick = async () => {
-    if (!activePdf) return;
-    await triggerInAppPdfDownload(activePdf);
-    setDownloadFeedback(true);
+    if (!activePdf || downloading) return;
+    setDownloading(true);
+    try {
+      const res = await triggerInAppPdfDownload(activePdf);
+      setLastDownloadResult(res);
+    } finally {
+      setDownloading(false);
+    }
   };
 
   const handleShareClick = async () => {
-    if (!activePdf) return;
-    await sharePdfResult(activePdf);
+    if (!activePdf || sharing) return;
+    setSharing(true);
+    try {
+      await sharePdfResult(activePdf);
+    } finally {
+      setSharing(false);
+    }
   };
 
-  const canShare = canSharePdfFiles(activePdf);
+  const handlePermissionAndRetry = async () => {
+    requestDeviceFilePermission();
+    window.setTimeout(() => {
+      void handleDownloadClick();
+    }, 600);
+  };
+
+  const canShare = canSharePdfFiles(activePdf) || isNativeApkRuntime();
+  const canOpenNative = Boolean(lastDownloadResult?.uri && canUseNativeOpenFile());
 
   return (
     <>
@@ -64,7 +99,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({ t }) => {
             onClick={clearPdfError}
             className="px-2.5 py-1 rounded-lg border border-red-300 dark:border-red-800 font-semibold cursor-pointer"
           >
-            OK
+            {isBn ? 'ঠিক আছে' : 'OK'}
           </button>
         </div>
       )}
@@ -101,18 +136,41 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({ t }) => {
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
+                    disabled={downloading}
                     onClick={() => void handleDownloadClick()}
-                    className="min-h-[40px] px-3.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+                    className="min-h-[40px] px-3.5 rounded-xl bg-orange-600 hover:bg-orange-700 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
                   >
-                    <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    <span>{t.downloadPdfNow}</span>
+                    {downloading ? (
+                      <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
+                    ) : (
+                      <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>
+                      {downloading
+                        ? isBn
+                          ? 'সেভ হচ্ছে...'
+                          : 'Saving...'
+                        : t.downloadPdfNow}
+                    </span>
                   </button>
+
+                  {canOpenNative && lastDownloadResult?.uri && (
+                    <button
+                      type="button"
+                      onClick={() => openSavedNativeFile(lastDownloadResult.uri!, 'application/pdf')}
+                      className="min-h-[40px] px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <ExternalLink className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span>{isBn ? 'PDF খুলুন' : 'Open PDF'}</span>
+                    </button>
+                  )}
 
                   {canShare && (
                     <button
                       type="button"
+                      disabled={sharing}
                       onClick={() => void handleShareClick()}
-                      className="min-h-[40px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                      className="min-h-[40px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <Share2 className="w-4 h-4 shrink-0" aria-hidden="true" />
                       <span>{t.sharePdfFile}</span>
@@ -139,19 +197,69 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({ t }) => {
                 </div>
               </div>
 
-              {downloadFeedback && (
-                <div className="px-4 sm:px-5 py-2.5 bg-emerald-50 dark:bg-emerald-950/40 border-b border-emerald-200 dark:border-emerald-900/60 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-900 dark:text-emerald-200">
+              {lastDownloadResult && (
+                <div
+                  className={`px-4 sm:px-5 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 text-xs ${
+                    lastDownloadResult.ok
+                      ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900/60 text-emerald-900 dark:text-emerald-200'
+                      : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900/60 text-amber-900 dark:text-amber-200'
+                  }`}
+                >
                   <div className="flex items-center gap-2 min-w-0">
-                    <Check className="w-4 h-4 shrink-0 text-emerald-600" aria-hidden="true" />
-                    <span>{t.pdfDownloadStartedNotice}</span>
+                    {lastDownloadResult.ok ? (
+                      <Check className="w-4 h-4 shrink-0 text-emerald-600" aria-hidden="true" />
+                    ) : (
+                      <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" aria-hidden="true" />
+                    )}
+                    <span className="font-semibold">
+                      {lastDownloadResult.ok
+                        ? lastDownloadResult.method === 'android-bridge' ||
+                          lastDownloadResult.method === 'capacitor-fs'
+                          ? isBn
+                            ? `ফোনে সেভ হয়েছে: ${lastDownloadResult.location || activePdf.fileName}`
+                            : `Saved to device: ${lastDownloadResult.location || activePdf.fileName}`
+                          : t.pdfDownloadStartedNotice
+                        : lastDownloadResult.code === 'PERMISSION_REQUIRED'
+                        ? isBn
+                          ? 'PDF সেভ করতে ফাইল পারমিশন (Storage Permission) অনুমতি দিন।'
+                          : 'Please allow Storage permission to save the PDF on your phone.'
+                        : lastDownloadResult.error ||
+                          (isBn
+                            ? 'সরাসরি সেভ হয়নি — "শেয়ার / ফোনে সেভ" বাটনে চাপুন।'
+                            : 'Could not save directly — tap "Share / Save File".')}
+                    </span>
                   </div>
-                  <a
-                    href={activePdf.blobUrl}
-                    download={activePdf.fileName}
-                    className="font-bold underline shrink-0"
-                  >
-                    {activePdf.fileName}
-                  </a>
+
+                  {lastDownloadResult.ok ? (
+                    lastDownloadResult.method === 'browser' && (
+                      <a
+                        href={activePdf.blobUrl}
+                        download={activePdf.fileName}
+                        className="font-bold underline shrink-0"
+                      >
+                        {activePdf.fileName}
+                      </a>
+                    )
+                  ) : (
+                    <div className="flex items-center gap-2 shrink-0">
+                      {lastDownloadResult.code === 'PERMISSION_REQUIRED' && (
+                        <button
+                          type="button"
+                          onClick={() => void handlePermissionAndRetry()}
+                          className="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-bold cursor-pointer"
+                        >
+                          {isBn ? 'পারমিশন দিন' : 'Allow'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void handleShareClick()}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold cursor-pointer"
+                      >
+                        {t.sharePdfFile}
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 

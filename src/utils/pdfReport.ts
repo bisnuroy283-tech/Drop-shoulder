@@ -10,6 +10,12 @@ import type {
 } from '../types/ledger';
 import { formatCleanNumber, formatSheetDateParts, getTodayIsoDate } from './ledger';
 import { formatPaymentMethodLabel } from './paymentNotifications';
+import {
+  canShareNativeFile,
+  saveBlobToDevice,
+  shareBlobViaNative,
+  type NativeDownloadResult,
+} from './nativeFileDownload';
 
 export interface GeneratedPdfResult {
   fileName: string;
@@ -553,78 +559,23 @@ export function revokePdfResult(result: GeneratedPdfResult | null): void {
 }
 
 export function canSharePdfFiles(result: GeneratedPdfResult | null): boolean {
-  if (!result || typeof navigator === 'undefined' || typeof navigator.share !== 'function') {
-    return false;
-  }
-  try {
-    if (typeof navigator.canShare === 'function') {
-      const file = new File([result.blob], result.fileName, { type: 'application/pdf' });
-      return navigator.canShare({ files: [file] });
-    }
-    return true;
-  } catch {
-    return false;
-  }
+  if (!result) return false;
+  return canShareNativeFile(result.blob, result.fileName);
 }
 
 export async function sharePdfResult(result: GeneratedPdfResult): Promise<boolean> {
-  if (typeof navigator === 'undefined' || typeof navigator.share !== 'function') {
-    return false;
-  }
-  try {
-    const file = new File([result.blob], result.fileName, { type: 'application/pdf' });
-    await navigator.share({
-      title: result.title || result.fileName,
-      files: [file],
-    });
-    return true;
-  } catch {
-    return false;
-  }
+  return shareBlobViaNative(
+    result.blob,
+    result.fileName,
+    result.title || result.fileName,
+    'application/pdf'
+  );
 }
 
-export async function triggerInAppPdfDownload(result: GeneratedPdfResult): Promise<void> {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return;
-
-  // 1. Try File System Access API when supported outside cross-origin sandboxed iframes
-  const w = window as unknown as {
-    showSaveFilePicker?: (opts: {
-      suggestedName: string;
-      types: { description: string; accept: Record<string, string[]> }[];
-    }) => Promise<{
-      createWritable: () => Promise<{
-        write: (data: Blob) => Promise<void>;
-        close: () => Promise<void>;
-      }>;
-    }>;
-  };
-  if (typeof w.showSaveFilePicker === 'function') {
-    try {
-      const handle = await w.showSaveFilePicker({
-        suggestedName: result.fileName,
-        types: [{ description: 'PDF Document', accept: { 'application/pdf': ['.pdf'] } }],
-      });
-      const writable = await handle.createWritable();
-      await writable.write(result.blob);
-      await writable.close();
-      return;
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        return;
-      }
-      // Fall through to anchor download when blocked (e.g. inside iframe / mobile WebView)
-    }
-  }
-
-  // 2. Standard anchor download with blob URL
-  const link = document.createElement('a');
-  link.href = result.blobUrl;
-  link.download = result.fileName;
-  link.rel = 'noopener';
-  link.style.display = 'none';
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
+export async function triggerInAppPdfDownload(
+  result: GeneratedPdfResult
+): Promise<NativeDownloadResult> {
+  return saveBlobToDevice(result.blob, result.fileName, 'application/pdf');
 }
 
 // ---------------------------------------------------------------------------

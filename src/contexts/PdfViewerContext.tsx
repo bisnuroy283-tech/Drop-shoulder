@@ -4,11 +4,14 @@ import {
   triggerInAppPdfDownload,
   type GeneratedPdfResult,
 } from '../utils/pdfReport';
+import type { NativeDownloadResult } from '../utils/nativeFileDownload';
 
 interface PdfViewerContextValue {
   activePdf: GeneratedPdfResult | null;
   isGenerating: boolean;
   pdfError: string | null;
+  lastDownloadResult: NativeDownloadResult | null;
+  setLastDownloadResult: (res: NativeDownloadResult | null) => void;
   generateAndOpenPdf: (builder: () => Promise<GeneratedPdfResult>) => Promise<void>;
   closePdf: () => void;
   clearPdfError: () => void;
@@ -20,12 +23,16 @@ export const PdfViewerProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [activePdf, setActivePdf] = useState<GeneratedPdfResult | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
+  const [lastDownloadResult, setLastDownloadResult] = useState<NativeDownloadResult | null>(null);
   const currentRef = useRef<GeneratedPdfResult | null>(null);
 
   const replacePdf = useCallback((next: GeneratedPdfResult | null) => {
     const prev = currentRef.current;
     currentRef.current = next;
     setActivePdf(next);
+    if (!next) {
+      setLastDownloadResult(null);
+    }
     if (prev && prev !== next) {
       revokePdfResult(prev);
     }
@@ -43,12 +50,13 @@ export const PdfViewerProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     async (builder: () => Promise<GeneratedPdfResult>) => {
       if (isGenerating) return;
       setPdfError(null);
+      setLastDownloadResult(null);
       setIsGenerating(true);
       try {
         const result = await builder();
         replacePdf(result);
-        // Trigger immediate download for desktop/Chrome browsers while opening the in-app viewer for mobile/APK
-        void triggerInAppPdfDownload(result);
+        const dlRes = await triggerInAppPdfDownload(result);
+        setLastDownloadResult(dlRes);
       } catch (err) {
         setPdfError(err instanceof Error ? err.message : 'PDF generation failed');
       } finally {
@@ -78,6 +86,8 @@ export const PdfViewerProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         activePdf,
         isGenerating,
         pdfError,
+        lastDownloadResult,
+        setLastDownloadResult,
         generateAndOpenPdf,
         closePdf,
         clearPdfError,

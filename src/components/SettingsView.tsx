@@ -16,6 +16,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { usePdfViewer } from '../contexts/PdfViewerContext';
+import { saveBlobToDevice } from '../utils/nativeFileDownload';
 import type { TranslationStrings } from '../i18n/translations';
 import type { OfflineWorkspaceData } from '../services/localOfflineLedger';
 import {
@@ -256,14 +257,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (sheets.length === 0) return;
     const csv = buildAllSheetsCsvContent(sheets, lang);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `brick-kiln-all-sheets-${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    const fileName = `brick-kiln-all-sheets-${new Date().toISOString().slice(0, 10)}.csv`;
+    void saveBlobToDevice(blob, fileName, 'text/csv');
   };
 
   const handleExportJsonBackup = () => {
@@ -286,14 +281,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const blob = new Blob([JSON.stringify(payload, null, 2)], {
       type: 'application/json;charset=utf-8;',
     });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `brick-kiln-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    const fileName = `brick-kiln-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    void saveBlobToDevice(blob, fileName, 'application/json');
   };
 
   const handleBackupFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
