@@ -462,6 +462,7 @@ export function offlineAddPayment(
     paymentDate: string;
     method: PaymentMethod;
     note: string;
+    selectedEntryIds?: string[];
   }
 ): { next: OfflineWorkspaceData; payment: PaymentRecord } {
   const now = Date.now();
@@ -469,6 +470,9 @@ export function offlineAddPayment(
   const cleanKey = normalizeWorkerKey(params.workerKey || cleanName);
   const cleanPhone = params.workerPhone.trim().slice(0, 40);
   const cleanNote = params.note.trim().slice(0, 240);
+  const cleanPaidIds = Array.isArray(params.selectedEntryIds)
+    ? Array.from(new Set(params.selectedEntryIds.filter(Boolean)))
+    : undefined;
 
   const payment: PaymentRecord = {
     id: createSafeId('pay'),
@@ -480,6 +484,7 @@ export function offlineAddPayment(
     paymentDate: params.paymentDate,
     method: params.method,
     note: cleanNote,
+    ...(cleanPaidIds && cleanPaidIds.length > 0 ? { paidEntryIds: cleanPaidIds } : {}),
     createdAtMs: now,
   };
 

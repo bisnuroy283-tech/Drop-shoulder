@@ -458,25 +458,29 @@ export const WorkerProfileView: React.FC<WorkerProfileViewProps> = ({
               {formatCleanNumber(lifetimeEarned)} {t.currencyShort}
             </div>
           </div>
-          <div className="rounded-xl bg-blue-50/80 dark:bg-blue-950/35 border border-blue-200 dark:border-blue-900/60 p-3">
-            <div className="text-[11px] font-semibold text-blue-700 dark:text-blue-300">
+          <div className="rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 p-3">
+            <div className="text-[11px] font-semibold text-amber-800 dark:text-amber-300">
               {t.totalPaidLabel}
             </div>
-            <div className="text-sm sm:text-base font-bold font-mono tabular-nums text-blue-800 dark:text-blue-200 mt-0.5">
+            <div className="text-sm sm:text-base font-bold font-mono tabular-nums text-amber-800 dark:text-amber-300 mt-0.5">
               {formatCleanNumber(lifetimePaid)} {t.currencyShort}
             </div>
           </div>
           <div
             className={`rounded-xl border p-3 ${
               lifetimePaid > 0 && remainingDue <= 0
-                ? 'bg-blue-600 border-blue-600 text-white'
+                ? 'bg-amber-400 border-amber-500 text-slate-950'
+                : remainingDue > 0
+                ? 'bg-red-50/85 dark:bg-red-950/30 border-red-200 dark:border-red-900/60'
                 : 'bg-emerald-50/80 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900/50'
             }`}
           >
             <div
-              className={`text-[11px] ${
+              className={`text-[11px] font-semibold ${
                 lifetimePaid > 0 && remainingDue <= 0
-                  ? 'text-blue-100'
+                  ? 'text-slate-900'
+                  : remainingDue > 0
+                  ? 'text-red-700 dark:text-red-300'
                   : 'text-emerald-700 dark:text-emerald-300'
               }`}
             >
@@ -489,7 +493,9 @@ export const WorkerProfileView: React.FC<WorkerProfileViewProps> = ({
             <div
               className={`text-sm sm:text-base font-bold font-mono tabular-nums mt-0.5 ${
                 lifetimePaid > 0 && remainingDue <= 0
-                  ? 'text-white'
+                  ? 'text-slate-950'
+                  : remainingDue > 0
+                  ? 'text-red-700 dark:text-red-300'
                   : 'text-emerald-800 dark:text-emerald-300'
               }`}
             >
@@ -830,7 +836,7 @@ export const WorkerProfileView: React.FC<WorkerProfileViewProps> = ({
                             key={entry.id}
                             className={`transition-colors ${
                               isPaid
-                                ? 'bg-blue-50/80 dark:bg-blue-950/30 hover:bg-blue-100/70 dark:hover:bg-blue-950/45'
+                                ? 'bg-amber-50/60 dark:bg-amber-950/20 hover:bg-amber-100/60 dark:hover:bg-amber-950/30'
                                 : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
                             }`}
                           >
@@ -840,8 +846,8 @@ export const WorkerProfileView: React.FC<WorkerProfileViewProps> = ({
                                   {formatCleanNumber(entry.qty1)} × {formatCleanNumber(entry.qty2)}
                                 </span>
                                 {isPaid && (
-                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-blue-600 text-white text-[10px] font-bold whitespace-nowrap">
-                                    <Check className="w-2.5 h-2.5" aria-hidden="true" />
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-400 text-slate-950 text-[10px] font-bold whitespace-nowrap">
+                                    <Check className="w-2.5 h-2.5 stroke-[3]" aria-hidden="true" />
                                     <span>{t.paidBadgeLabel}</span>
                                   </span>
                                 )}
@@ -853,8 +859,8 @@ export const WorkerProfileView: React.FC<WorkerProfileViewProps> = ({
                             <td
                               className={`py-3 px-2 text-right font-mono tabular-nums font-bold whitespace-nowrap ${
                                 isPaid
-                                  ? 'text-blue-700 dark:text-blue-300'
-                                  : 'text-emerald-700 dark:text-emerald-400'
+                                  ? 'text-amber-700 dark:text-amber-400'
+                                  : 'text-red-600 dark:text-red-400'
                               }`}
                             >
                               {formatCleanNumber(entry.totalAmount)} {t.currencyShort}
@@ -1000,7 +1006,7 @@ export const WorkerProfileView: React.FC<WorkerProfileViewProps> = ({
                       return (
                         <div
                           key={p.id}
-                          className="p-4 sm:px-5 bg-blue-50/35 dark:bg-blue-950/15 flex flex-col gap-2.5"
+                          className="p-4 sm:px-5 bg-amber-50/40 dark:bg-amber-950/15 flex flex-col gap-2.5"
                         >
                           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                             <div className="min-w-0 space-y-0.5">
@@ -1009,15 +1015,15 @@ export const WorkerProfileView: React.FC<WorkerProfileViewProps> = ({
                                   {displayName}
                                 </span>
                                 {paymentBricks > 0 && (
-                                  <span className="font-mono tabular-nums text-xs font-semibold text-blue-800 dark:text-blue-200">
+                                  <span className="font-mono tabular-nums text-xs font-semibold text-amber-800 dark:text-amber-300">
                                     · {formatCleanNumber(paymentBricks)} {t.bricksUnit}
                                   </span>
                                 )}
-                                <span className="font-mono tabular-nums text-sm font-bold text-blue-700 dark:text-blue-300">
+                                <span className="font-mono tabular-nums text-sm font-bold text-amber-700 dark:text-amber-400">
                                   · {formatCleanNumber(p.amount)} {t.currencyUnit}
                                 </span>
-                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-blue-600 text-white text-[10px] font-bold">
-                                  <Check className="w-2.5 h-2.5" aria-hidden="true" />
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-400 text-slate-950 text-[10px] font-bold">
+                                  <Check className="w-2.5 h-2.5 stroke-[3]" aria-hidden="true" />
                                   <span>{formatPaymentMethodLabel(p.method, lang)}</span>
                                 </span>
                               </div>

@@ -6,6 +6,15 @@ on:
   pull_request:
     branches: ["main", "master"]
   workflow_dispatch:
+    inputs:
+      version_name:
+        description: "App versionName (e.g. 1.0.1)"
+        required: false
+        default: "1.0.0"
+      version_code:
+        description: "App versionCode (integer, e.g. 2)"
+        required: false
+        default: "1"
 
 env:
   ANDROID_HOME: /usr/local/lib/android/sdk
@@ -37,6 +46,7 @@ jobs:
       - name: Build Web App (dist/)
         env:
           VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || '' }}
+          VITE_APP_UPDATE_JSON_URL: ${{ vars.VITE_APP_UPDATE_JSON_URL || '' }}
         run: npm run build
 
       - name: Generate Android Project with Capacitor
@@ -47,16 +57,124 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Configure Android File Permissions & Native Download Bridge
+      - name: Replace Android Launcher Icon & Splash Screen with Brick Kiln Logo
+        run: |
+          python3 -m pip install --quiet pillow || true
+          python3 - <<'PY'
+          import os, glob
+          from PIL import Image, ImageDraw
+
+          src_path = "public/pwa-512x512.png"
+          if not os.path.exists(src_path):
+              raise SystemExit(f"Missing brand logo: {src_path}")
+
+          bg_color = (11, 17, 32, 255)  # #0b1120
+          src = Image.open(src_path).convert("RGBA")
+          res_root = "android/app/src/main/res"
+
+          def make_rounded_icon(size, radius_ratio=0.18):
+              canvas = Image.new("RGBA", (size, size), bg_color)
+              scaled = src.resize((size, size), Image.Resampling.LANCZOS)
+              canvas.alpha_composite(scaled)
+              mask = Image.new("L", (size, size), 0)
+              draw = ImageDraw.Draw(mask)
+              r = int(size * radius_ratio)
+              draw.rounded_rectangle((0, 0, size - 1, size - 1), radius=r, fill=255)
+              out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+              out.paste(canvas, (0, 0), mask)
+              return out
+
+          def make_round_icon(size):
+              canvas = Image.new("RGBA", (size, size), bg_color)
+              scaled = src.resize((size, size), Image.Resampling.LANCZOS)
+              canvas.alpha_composite(scaled)
+              mask = Image.new("L", (size, size), 0)
+              draw = ImageDraw.Draw(mask)
+              draw.ellipse((0, 0, size - 1, size - 1), fill=255)
+              out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+              out.paste(canvas, (0, 0), mask)
+              return out
+
+          def make_adaptive_foreground(size):
+              # Keep logo comfortably inside the 66% safe zone so circle/squircle masks never clip it
+              canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+              inner = int(size * 0.66)
+              scaled = src.resize((inner, inner), Image.Resampling.LANCZOS)
+              offset = (size - inner) // 2
+              canvas.alpha_composite(scaled, (offset, offset))
+              return canvas
+
+          mipmap_specs = {
+              "mipmap-mdpi": (48, 108),
+              "mipmap-hdpi": (72, 162),
+              "mipmap-xhdpi": (96, 216),
+              "mipmap-xxhdpi": (144, 324),
+              "mipmap-xxxhdpi": (192, 432),
+          }
+
+          for folder, (legacy_sz, fg_sz) in mipmap_specs.items():
+              out_dir = os.path.join(res_root, folder)
+              os.makedirs(out_dir, exist_ok=True)
+              make_rounded_icon(legacy_sz).save(os.path.join(out_dir, "ic_launcher.png"), "PNG")
+              make_round_icon(legacy_sz).save(os.path.join(out_dir, "ic_launcher_round.png"), "PNG")
+              make_adaptive_foreground(fg_sz).save(os.path.join(out_dir, "ic_launcher_foreground.png"), "PNG")
+
+          values_dir = os.path.join(res_root, "values")
+          os.makedirs(values_dir, exist_ok=True)
+          with open(os.path.join(values_dir, "ic_launcher_background.xml"), "w", encoding="utf-8") as f:
+              f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#0B1120</color>\n</resources>\n')
+
+          # Overwrite every existing Capacitor splash.png drawable (portrait, landscape, default)
+          splash_targets = set(glob.glob(os.path.join(res_root, "drawable*", "splash.png")))
+          splash_targets.add(os.path.join(res_root, "drawable", "splash.png"))
+          for splash_path in sorted(splash_targets):
+              os.makedirs(os.path.dirname(splash_path), exist_ok=True)
+              if os.path.exists(splash_path):
+                  with Image.open(splash_path) as existing:
+                      w, h = existing.size
+              else:
+                  w, h = 1080, 1920
+              canvas = Image.new("RGBA", (w, h), bg_color)
+              logo_sz = max(96, int(min(w, h) * 0.34))
+              scaled = src.resize((logo_sz, logo_sz), Image.Resampling.LANCZOS)
+              canvas.alpha_composite(scaled, ((w - logo_sz) // 2, (h - logo_sz) // 2))
+              canvas.convert("RGB").save(splash_path, "PNG")
+
+          print(f"Replaced Android icons in {len(mipmap_specs)} mipmap folders and {len(splash_targets)} splash drawables")
+          PY
+
+      - name: Configure Android Permissions, Version & Native Updater Bridge
+        env:
+          APP_VERSION_NAME: ${{ github.event.inputs.version_name || '1.0.0' }}
+          APP_VERSION_CODE: ${{ github.event.inputs.version_code || '1' }}
         run: |
           python3 - <<'PY'
           import os, re
+
+          version_name = os.environ.get("APP_VERSION_NAME", "1.0.0").strip() or "1.0.0"
+          raw_code = os.environ.get("APP_VERSION_CODE", "1").strip()
+          try:
+              version_code = max(1, int(raw_code))
+          except ValueError:
+              version_code = 1
+
+          gradle_path = "android/app/build.gradle"
+          if os.path.exists(gradle_path):
+              with open(gradle_path, "r", encoding="utf-8") as f:
+                  gradle = f.read()
+              gradle = re.sub(r'versionCode\s+\d+', f'versionCode {version_code}', gradle, count=1)
+              safe_vname = re.sub(r'[^a-zA-Z0-9._-]+', '-', version_name)
+              gradle = re.sub(r'versionName\s+"[^"]*"', f'versionName "{safe_vname}"', gradle, count=1)
+              with open(gradle_path, "w", encoding="utf-8") as f:
+                  f.write(gradle)
 
           manifest_path = "android/app/src/main/AndroidManifest.xml"
           with open(manifest_path, "r", encoding="utf-8") as f:
               manifest = f.read()
 
           perms = [
+              '<uses-permission android:name="android.permission.INTERNET" />',
+              '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />',
               '<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />',
               '<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />',
           ]
@@ -77,14 +195,17 @@ jobs:
                   fp = f.read()
               if "<cache-path" not in fp:
                   fp = fp.replace("</paths>", '    <cache-path name="shared_cache" path="." />\n</paths>', 1)
-                  with open(file_paths_path, "w", encoding="utf-8") as f:
-                      f.write(fp)
+              if "<external-files-path" not in fp:
+                  fp = fp.replace("</paths>", '    <external-files-path name="apk_downloads" path="Download/" />\n</paths>', 1)
+              with open(file_paths_path, "w", encoding="utf-8") as f:
+                  f.write(fp)
           else:
               os.makedirs(os.path.dirname(file_paths_path), exist_ok=True)
               with open(file_paths_path, "w", encoding="utf-8") as f:
                   f.write('''<?xml version="1.0" encoding="utf-8"?>
           <paths xmlns:android="http://schemas.android.com/apk/res/android">
               <external-path name="my_images" path="." />
+              <external-files-path name="apk_downloads" path="Download/" />
               <cache-path name="shared_cache" path="." />
               <files-path name="files" path="." />
           </paths>
@@ -101,6 +222,7 @@ jobs:
           import android.content.ContentResolver;
           import android.content.ContentValues;
           import android.content.Intent;
+          import android.content.pm.PackageInfo;
           import android.content.pm.PackageManager;
           import android.media.MediaScannerConnection;
           import android.net.Uri;
@@ -108,6 +230,7 @@ jobs:
           import android.os.Bundle;
           import android.os.Environment;
           import android.provider.MediaStore;
+          import android.provider.Settings;
           import android.util.Base64;
           import android.webkit.DownloadListener;
           import android.webkit.JavascriptInterface;
@@ -123,13 +246,26 @@ jobs:
 
           import org.json.JSONObject;
 
+          import java.io.BufferedInputStream;
+          import java.io.ByteArrayOutputStream;
           import java.io.File;
+          import java.io.FileInputStream;
           import java.io.FileOutputStream;
+          import java.io.InputStream;
           import java.io.OutputStream;
+          import java.net.HttpURLConnection;
+          import java.net.InetAddress;
+          import java.net.URL;
+          import java.nio.charset.StandardCharsets;
+          import java.util.concurrent.atomic.AtomicBoolean;
+          import java.util.regex.Matcher;
+          import java.util.regex.Pattern;
 
           public class MainActivity extends BridgeActivity {
               private static final int REQ_STORAGE_PERMISSION = 1001;
               private static final String SUBFOLDER_NAME = "BrickKilnLedger";
+              private static final long MAX_APK_BYTES = 250L * 1024L * 1024L;
+              private final AtomicBoolean apkDownloadRunning = new AtomicBoolean(false);
               private boolean fileBridgeAttached = false;
 
               @Override
@@ -358,6 +494,331 @@ jobs:
                           return "ok";
                       } catch (Exception e) {
                           return e.getMessage() != null ? e.getMessage() : "open_error";
+                      }
+                  }
+
+                  @JavascriptInterface
+                  public String getAppVersionInfo() {
+                      JSONObject out = new JSONObject();
+                      try {
+                          PackageInfo pInfo = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0);
+                          long code = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                                  ? pInfo.getLongVersionCode()
+                                  : pInfo.versionCode;
+                          out.put("versionCode", code);
+                          out.put("versionName", pInfo.versionName != null ? pInfo.versionName : "1.0.0");
+                          out.put("packageName", activity.getPackageName());
+                      } catch (Exception e) {
+                          try {
+                              out.put("versionCode", 1);
+                              out.put("versionName", "1.0.0");
+                              out.put("packageName", activity.getPackageName());
+                          } catch (Exception ignored) {
+                          }
+                      }
+                      return out.toString();
+                  }
+
+                  @JavascriptInterface
+                  public boolean canInstallPackages() {
+                      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                          return true;
+                      }
+                      return activity.getPackageManager().canRequestPackageInstalls();
+                  }
+
+                  @JavascriptInterface
+                  public boolean openInstallPermissionSettings() {
+                      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                          return true;
+                      }
+                      try {
+                          Intent intent = new Intent(
+                                  Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                  Uri.parse("package:" + activity.getPackageName())
+                          );
+                          intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                          activity.runOnUiThread(() -> activity.startActivity(intent));
+                          return true;
+                      } catch (Exception e) {
+                          return false;
+                      }
+                  }
+
+                  private boolean isValidHttpsSyntax(String rawUrl) {
+                      try {
+                          if (rawUrl == null) return false;
+                          URL u = new URL(rawUrl.trim());
+                          if (!"https".equalsIgnoreCase(u.getProtocol())) return false;
+                          String host = u.getHost();
+                          if (host == null || host.trim().isEmpty()) return false;
+                          String lower = host.trim().toLowerCase();
+                          return !(lower.equals("localhost") || lower.endsWith(".local"));
+                      } catch (Exception e) {
+                          return false;
+                      }
+                  }
+
+                  private boolean isAllowedHttpsUrl(String rawUrl) {
+                      try {
+                          if (!isValidHttpsSyntax(rawUrl)) return false;
+                          URL u = new URL(rawUrl.trim());
+                          String lower = u.getHost().trim().toLowerCase();
+                          InetAddress addr = InetAddress.getByName(lower);
+                          if (addr.isLoopbackAddress() || addr.isAnyLocalAddress()
+                                  || addr.isLinkLocalAddress() || addr.isSiteLocalAddress()) {
+                              return false;
+                          }
+                          return true;
+                      } catch (Exception e) {
+                          return false;
+                      }
+                  }
+
+                  private void emitApkProgress(String status, int percent, long downloaded, long total, String message, String code) {
+                      try {
+                          JSONObject detail = new JSONObject();
+                          detail.put("status", status);
+                          detail.put("percent", Math.max(0, Math.min(100, percent)));
+                          if (downloaded >= 0) detail.put("downloadedBytes", downloaded);
+                          if (total > 0) detail.put("totalBytes", total);
+                          if (message != null && !message.isEmpty()) detail.put("message", message);
+                          if (code != null && !code.isEmpty()) detail.put("code", code);
+                          final String js = "window.dispatchEvent(new CustomEvent('android-apk-download-progress',{detail:" + detail.toString() + "}));";
+                          activity.runOnUiThread(() -> {
+                              if (activity.getBridge() != null && activity.getBridge().getWebView() != null) {
+                                  activity.getBridge().getWebView().evaluateJavascript(js, null);
+                              }
+                          });
+                      } catch (Exception ignored) {
+                      }
+                  }
+
+                  private boolean looksLikeApkZip(File file) {
+                      try (FileInputStream fis = new FileInputStream(file)) {
+                          byte[] header = new byte[4];
+                          int read = fis.read(header);
+                          return read == 4
+                                  && header[0] == 0x50
+                                  && header[1] == 0x4B
+                                  && header[2] == 0x03
+                                  && header[3] == 0x04;
+                      } catch (Exception e) {
+                          return false;
+                      }
+                  }
+
+                  private String resolveGoogleDriveConfirmUrl(String html, String currentUrl) {
+                      try {
+                          Pattern actionPattern = Pattern.compile("action=\"(https://drive\\.usercontent\\.google\\.com/download[^\"]*)\"");
+                          Matcher actionMatcher = actionPattern.matcher(html);
+                          if (actionMatcher.find()) {
+                              String base = actionMatcher.group(1).replace("&amp;", "&");
+                              Pattern inputPattern = Pattern.compile("name=\"(id|export|confirm|uuid)\"\\s+value=\"([^\"]+)\"");
+                              Matcher inputMatcher = inputPattern.matcher(html);
+                              StringBuilder sb = new StringBuilder(base);
+                              boolean hasQuery = base.contains("?");
+                              while (inputMatcher.find()) {
+                                  sb.append(hasQuery ? "&" : "?");
+                                  hasQuery = true;
+                                  sb.append(Uri.encode(inputMatcher.group(1))).append("=").append(Uri.encode(inputMatcher.group(2)));
+                              }
+                              return sb.toString();
+                          }
+                          Pattern confirmPattern = Pattern.compile("confirm=([0-9A-Za-z_\\-]+)");
+                          Matcher m = confirmPattern.matcher(html);
+                          if (m.find() && currentUrl.contains("drive.google.com")) {
+                              String sep = currentUrl.contains("?") ? "&" : "?";
+                              return currentUrl + sep + "confirm=" + Uri.encode(m.group(1));
+                          }
+                      } catch (Exception ignored) {
+                      }
+                      return null;
+                  }
+
+                  private void launchApkInstaller(File apkFile) {
+                      Uri apkUri = FileProvider.getUriForFile(
+                              activity,
+                              activity.getPackageName() + ".fileprovider",
+                              apkFile
+                      );
+                      Intent installIntent = new Intent(Intent.ACTION_VIEW);
+                      installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                      installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                      activity.runOnUiThread(() -> {
+                          try {
+                              activity.startActivity(installIntent);
+                          } catch (Exception ex) {
+                              Toast.makeText(activity, "Could not launch APK installer", Toast.LENGTH_LONG).show();
+                          }
+                      });
+                  }
+
+                  @JavascriptInterface
+                  public String downloadAndInstallApk(String urlStr, String fileName) {
+                      JSONObject out = new JSONObject();
+                      try {
+                          if (!canInstallPackages()) {
+                              openInstallPermissionSettings();
+                              out.put("ok", false);
+                              out.put("code", "INSTALL_PERMISSION_REQUIRED");
+                              out.put("error", "Please enable Install unknown apps permission for this app.");
+                              return out.toString();
+                          }
+                          if (!isValidHttpsSyntax(urlStr)) {
+                              out.put("ok", false);
+                              out.put("code", "INVALID_URL");
+                              out.put("error", "Only valid public https:// APK URLs are allowed.");
+                              return out.toString();
+                          }
+                          if (!apkDownloadRunning.compareAndSet(false, true)) {
+                              out.put("ok", false);
+                              out.put("code", "ALREADY_DOWNLOADING");
+                              out.put("error", "An update download is already in progress.");
+                              return out.toString();
+                          }
+
+                          String safeName = sanitizeFileName(fileName);
+                          if (!safeName.toLowerCase().endsWith(".apk")) {
+                              safeName = safeName + ".apk";
+                          }
+                          final String finalUrl = urlStr.trim();
+                          final String finalName = safeName;
+
+                          new Thread(() -> {
+                              HttpURLConnection conn = null;
+                              File apkFile = null;
+                              try {
+                                  emitApkProgress("starting", 2, 0, -1, "", "");
+                                  String currentUrl = finalUrl;
+                                  int redirects = 0;
+                                  boolean handledDriveWarning = false;
+
+                                  while (true) {
+                                      if (!isAllowedHttpsUrl(currentUrl)) {
+                                          throw new Exception("Blocked non-HTTPS or private redirect URL");
+                                      }
+                                      conn = (HttpURLConnection) new URL(currentUrl).openConnection();
+                                      conn.setInstanceFollowRedirects(false);
+                                      conn.setConnectTimeout(20000);
+                                      conn.setReadTimeout(30000);
+                                      conn.setRequestProperty("User-Agent", "BrickKilnLedgerUpdater/1.0");
+                                      conn.connect();
+
+                                      int code = conn.getResponseCode();
+                                      if (code == HttpURLConnection.HTTP_MOVED_TEMP
+                                              || code == HttpURLConnection.HTTP_MOVED_PERM
+                                              || code == HttpURLConnection.HTTP_SEE_OTHER
+                                              || code == 307
+                                              || code == 308) {
+                                          String location = conn.getHeaderField("Location");
+                                          conn.disconnect();
+                                          conn = null;
+                                          if (location == null || location.trim().isEmpty()) {
+                                              throw new Exception("Empty redirect location");
+                                          }
+                                          if (++redirects > 5) {
+                                              throw new Exception("Too many redirects");
+                                          }
+                                          currentUrl = new URL(new URL(currentUrl), location).toString();
+                                          continue;
+                                      }
+                                      if (code < 200 || code >= 300) {
+                                          throw new Exception("Server returned HTTP " + code);
+                                      }
+
+                                      String contentType = conn.getContentType();
+                                      if (!handledDriveWarning && contentType != null && contentType.toLowerCase().contains("text/html")) {
+                                          handledDriveWarning = true;
+                                          ByteArrayOutputStream htmlBuf = new ByteArrayOutputStream();
+                                          try (InputStream hin = new BufferedInputStream(conn.getInputStream())) {
+                                              byte[] b = new byte[4096];
+                                              int n;
+                                              while ((n = hin.read(b)) != -1 && htmlBuf.size() < 262144) {
+                                                  htmlBuf.write(b, 0, n);
+                                              }
+                                          }
+                                          conn.disconnect();
+                                          conn = null;
+                                          String html = htmlBuf.toString(StandardCharsets.UTF_8.name());
+                                          String confirmUrl = resolveGoogleDriveConfirmUrl(html, currentUrl);
+                                          if (confirmUrl != null) {
+                                              currentUrl = confirmUrl;
+                                              continue;
+                                          }
+                                          throw new Exception("Link returned an HTML page instead of an APK file. Make sure the file is publicly shared.");
+                                      }
+                                      break;
+                                  }
+
+                                  long totalBytes = conn.getContentLengthLong();
+                                  if (totalBytes > MAX_APK_BYTES) {
+                                      throw new Exception("APK file exceeds maximum allowed size (250 MB)");
+                                  }
+
+                                  File updatesDir = new File(activity.getCacheDir(), "apk_updates");
+                                  if (!updatesDir.exists() && !updatesDir.mkdirs()) {
+                                      throw new Exception("Could not create update cache folder");
+                                  }
+                                  apkFile = new File(updatesDir, finalName);
+                                  String baseCanonical = updatesDir.getCanonicalPath() + File.separator;
+                                  if (!apkFile.getCanonicalPath().startsWith(baseCanonical)) {
+                                      throw new Exception("Invalid APK filename path");
+                                  }
+
+                                  try (InputStream in = new BufferedInputStream(conn.getInputStream());
+                                       FileOutputStream fos = new FileOutputStream(apkFile)) {
+                                      byte[] buffer = new byte[16384];
+                                      int bytesRead;
+                                      long downloaded = 0;
+                                      int lastPct = -1;
+                                      while ((bytesRead = in.read(buffer)) != -1) {
+                                          downloaded += bytesRead;
+                                          if (downloaded > MAX_APK_BYTES) {
+                                              throw new Exception("APK download exceeded maximum allowed size");
+                                          }
+                                          fos.write(buffer, 0, bytesRead);
+                                          int pct = totalBytes > 0
+                                                  ? (int) Math.min(95, (downloaded * 95) / totalBytes)
+                                                  : Math.min(90, 5 + (int) (downloaded / (1024 * 256)));
+                                          if (pct != lastPct) {
+                                              lastPct = pct;
+                                              emitApkProgress("downloading", pct, downloaded, totalBytes, "", "");
+                                          }
+                                      }
+                                      fos.flush();
+                                  }
+
+                                  emitApkProgress("verifying", 97, apkFile.length(), totalBytes, "", "");
+                                  if (!apkFile.exists() || apkFile.length() < 1024 || !looksLikeApkZip(apkFile)) {
+                                      throw new Exception("Downloaded file is not a valid APK package.");
+                                  }
+
+                                  emitApkProgress("installing", 99, apkFile.length(), apkFile.length(), "", "");
+                                  launchApkInstaller(apkFile);
+                                  emitApkProgress("completed", 100, apkFile.length(), apkFile.length(), "", "");
+                              } catch (Exception e) {
+                                  if (apkFile != null && apkFile.exists()) {
+                                      //noinspection ResultOfMethodCallIgnored
+                                      apkFile.delete();
+                                  }
+                                  emitApkProgress("error", 0, -1, -1, e.getMessage() != null ? e.getMessage() : "Download failed", "DOWNLOAD_ERROR");
+                              } finally {
+                                  if (conn != null) conn.disconnect();
+                                  apkDownloadRunning.set(false);
+                              }
+                          }).start();
+
+                          out.put("ok", true);
+                          return out.toString();
+                      } catch (Exception e) {
+                          apkDownloadRunning.set(false);
+                          try {
+                              out.put("ok", false);
+                              out.put("error", e.getMessage() != null ? e.getMessage() : "Updater error");
+                          } catch (Exception ignored) {
+                          }
+                          return out.toString();
                       }
                   }
               }

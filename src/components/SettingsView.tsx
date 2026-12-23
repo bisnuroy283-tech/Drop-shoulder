@@ -8,10 +8,12 @@ import {
   FileUp,
   HardDriveDownload,
   LogOut,
+  Monitor,
   Moon,
   Printer,
   RefreshCw,
   Send,
+  Smartphone,
   Sun,
   WifiOff,
 } from 'lucide-react';
@@ -45,7 +47,9 @@ import {
   type WorkerDirectoryPdfRow,
 } from '../utils/pdfReport';
 import { AdminApiPanel } from './AdminApiPanel';
+import { AppUpdateSettingsCard } from './AppUpdateSettingsCard';
 import { PWAInstallButton } from './PWAInstallButton';
+import type { AppUpdateManifest, InstalledAppVersion } from '../utils/appUpdater';
 
 interface SettingsViewProps {
   user: User | null;
@@ -61,6 +65,7 @@ interface SettingsViewProps {
   onThemeChange: (theme: ThemeMode) => void;
   onSignOut: () => void;
   onRestoreBackup: (data: OfflineWorkspaceData) => Promise<void>;
+  onAppUpdateFound?: (manifest: AppUpdateManifest, installed: InstalledAppVersion) => void;
   t: TranslationStrings;
 }
 
@@ -78,6 +83,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onThemeChange,
   onSignOut,
   onRestoreBackup,
+  onAppUpdateFound,
   t,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -90,6 +96,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [tgSyncing, setTgSyncing] = useState(false);
   const [tgPendingCount, setTgPendingCount] = useState(() => getPendingTelegramCount());
   const [tgFeedback, setTgFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [desktopMode, setDesktopMode] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.localStorage.getItem('brick_kiln_desktop_mode_v1') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const meta = document.querySelector('meta[name="viewport"]');
+    if (!meta) return;
+    if (desktopMode) {
+      meta.setAttribute('content', 'width=1180, initial-scale=0.35, user-scalable=yes');
+    } else {
+      meta.setAttribute('content', 'width=device-width, initial-scale=1.0');
+    }
+    try {
+      window.localStorage.setItem('brick_kiln_desktop_mode_v1', desktopMode ? 'true' : 'false');
+    } catch {
+      // Ignore storage error
+    }
+  }, [desktopMode]);
 
   const refreshTelegramDiagnostics = useCallback(async () => {
     setTgChecking(true);
@@ -410,6 +440,52 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
+        {/* Mobile / Desktop Mode (OFF by default on mobile) */}
+        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-4">
+          <div className="min-w-0">
+            <span className="text-sm font-medium text-slate-800 dark:text-slate-200 block">
+              {lang === 'bn' ? 'ডেক্সটপ মোড' : 'Desktop Mode'}
+            </span>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              {lang === 'bn'
+                ? 'মোবাইল ভার্সনে ডিফল্টভাবে অফ থাকে'
+                : 'OFF by default on mobile'}
+            </span>
+          </div>
+          <div
+            role="group"
+            aria-label={lang === 'bn' ? 'ডেক্সটপ মোড' : 'Desktop Mode'}
+            className="inline-flex items-center p-1 bg-slate-100 dark:bg-slate-800 rounded-xl shrink-0"
+          >
+            <button
+              type="button"
+              onClick={() => setDesktopMode(false)}
+              aria-pressed={!desktopMode}
+              className={`min-h-[40px] px-3 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                !desktopMode
+                  ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-2xs'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              <Smartphone className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{lang === 'bn' ? 'অফ' : 'Off'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDesktopMode(true)}
+              aria-pressed={desktopMode}
+              className={`min-h-[40px] px-3 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                desktopMode
+                  ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-2xs'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              <Monitor className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{lang === 'bn' ? 'অন' : 'On'}</span>
+            </button>
+          </div>
+        </div>
+
         {/* Tools & Backups */}
         <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
           <div className="text-sm font-medium text-slate-800 dark:text-slate-200">
@@ -640,6 +716,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           onConfigUpdated={() => {
             void refreshTelegramDiagnostics();
             window.dispatchEvent(new CustomEvent('telegram-manual-flush'));
+          }}
+        />
+
+        {/* Self-Hosted In-App APK Updater */}
+        <AppUpdateSettingsCard
+          lang={lang}
+          onUpdateFound={(manifest, installed) => {
+            onAppUpdateFound?.(manifest, installed);
           }}
         />
 

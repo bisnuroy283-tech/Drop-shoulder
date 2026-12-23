@@ -102,6 +102,7 @@ export interface PaymentRecord {
   paymentDate: string; // YYYY-MM-DD
   method: PaymentMethod;
   note: string;
+  paidEntryIds?: string[];
   createdAtMs: number;
 }
 

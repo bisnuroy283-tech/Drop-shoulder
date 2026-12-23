@@ -2,6 +2,7 @@ import { onAuthStateChanged, type User } from 'firebase/auth';
 import { Bell, Send } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AdminPanelView } from './components/AdminPanelView';
+import { AppUpdateModal } from './components/AppUpdateModal';
 import { BottomNav } from './components/BottomNav';
 import { BrandMark } from './components/BrandMark';
 import { DailyPlateChartSection } from './components/DailyPlateChartSection';
@@ -110,6 +111,14 @@ import {
   saveStoredNotifications,
   triggerDevicePaymentNotification,
 } from './utils/paymentNotifications';
+import {
+  checkForAppUpdate,
+  getDismissedVersionCode,
+  getInstalledAppVersion,
+  loadUpdateConfig,
+  type AppUpdateManifest,
+  type InstalledAppVersion,
+} from './utils/appUpdater';
 
 const OFFLINE_MODE_PREF_KEY = 'brick_kiln_offline_mode_pref_v1';
 
@@ -172,6 +181,11 @@ export default function App() {
   const [draftRate, setDraftRate] = useState<number>(350);
   const metaDebounceRef = useRef<number | null>(null);
   const autoSyncAttemptedRef = useRef<string | null>(null);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [updateManifest, setUpdateManifest] = useState<AppUpdateManifest | null>(null);
+  const [installedAppVersion, setInstalledAppVersion] = useState<InstalledAppVersion>(() =>
+    getInstalledAppVersion()
+  );
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -182,6 +196,22 @@ export default function App() {
     document.documentElement.lang = lang;
     saveStoredLang(lang);
   }, [lang]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    try {
+      const enabled = window.localStorage.getItem('brick_kiln_desktop_mode_v1') === 'true';
+      const meta = document.querySelector('meta[name="viewport"]');
+      if (meta) {
+        meta.setAttribute(
+          'content',
+          enabled ? 'width=1180, initial-scale=0.35, user-scalable=yes' : 'width=device-width, initial-scale=1.0'
+        );
+      }
+    } catch {
+      // Ignore
+    }
+  }, []);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
@@ -352,6 +382,32 @@ export default function App() {
       document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [lang]);
+
+  // Silent auto-check for self-hosted APK updates when the app opens
+  useEffect(() => {
+    const cfg = loadUpdateConfig();
+    if (!cfg.autoCheckOnOpen || !cfg.manifestUrl) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void checkForAppUpdate(cfg.manifestUrl).then((res) => {
+        if (cancelled || !res.ok || !res.hasUpdate || !res.manifest) return;
+        const dismissed = getDismissedVersionCode();
+        if (!res.manifest.forceUpdate && res.manifest.versionCode <= dismissed) {
+          return;
+        }
+        setInstalledAppVersion(res.installed);
+        setUpdateManifest(res.manifest);
+        setUpdateModalOpen(true);
+      });
+    }, 1800);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, []);
 
   const sheets = isUsingOffline ? offlineData.sheets : cloudSheets;
   const workers = isUsingOffline ? offlineData.workers : cloudWorkers;
@@ -1185,7 +1241,7 @@ export default function App() {
       <div className="app-shell-print-hide min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
       {/* Clean 3-Zone Top Bar */}
       <header className="no-print sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
-        <div className="max-w-6xl mx-auto h-14 px-4 sm:px-6 flex items-center justify-between gap-8">
+        <div className="max-w-6xl mx-auto h-12 sm:h-14 px-3 sm:px-6 flex items-center justify-between gap-3 sm:gap-8">
           {/* Zone 1: Brand Title */}
           <button
             type="button"
@@ -1193,10 +1249,10 @@ export default function App() {
               setWorkspaceTab('chart');
               setSelectedWorkerKey(null);
             }}
-            className="flex items-center gap-2.5 whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <BrandMark size="sm" alt={t.brandTitle} />
-            <span className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0">
+            <span className="text-sm sm:text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0">
               {t.brandTitle}
             </span>
           </button>
@@ -1242,11 +1298,11 @@ export default function App() {
               }}
               aria-label={t.notificationsTitle}
               title={t.notificationsTitle}
-              className="relative w-[38px] h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 inline-flex items-center justify-center shrink-0 cursor-pointer"
+              className="relative w-8 h-8 sm:w-[38px] sm:h-[38px] rounded-lg sm:rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 inline-flex items-center justify-center shrink-0 cursor-pointer"
             >
-              <Bell className="w-4 h-4" aria-hidden="true" />
+              <Bell className="w-3.5 h-3.5 sm:w-4 sm:h-4" aria-hidden="true" />
               {unreadNotifCount > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-orange-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
+                <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] sm:min-w-[17px] sm:h-[17px] px-1 rounded-full bg-orange-600 text-white text-[9px] sm:text-[10px] font-bold flex items-center justify-center tabular-nums">
                   {unreadNotifCount}
                 </span>
               )}
@@ -1257,7 +1313,7 @@ export default function App() {
               onClick={() => setLang((prev) => (prev === 'bn' ? 'en' : 'bn'))}
               title={lang === 'bn' ? 'ইংরেজি ভাষায় পরিবর্তন করুন' : 'Switch to Bengali'}
               aria-label={lang === 'bn' ? 'ভাষা পরিবর্তন: বাংলা' : 'Language: English'}
-              className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[32px] sm:min-h-[38px] px-2.5 sm:px-3 rounded-lg sm:rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] sm:text-xs font-bold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <span className={lang === 'bn' ? 'text-orange-600 dark:text-orange-400' : 'opacity-60'}>
                 বাংলা
@@ -1272,7 +1328,7 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-5 pb-24 md:pb-12 space-y-4">
+      <main className="max-w-6xl mx-auto px-2.5 sm:px-6 pt-3 sm:pt-5 pb-20 md:pb-12 space-y-2.5 sm:space-y-4">
         {/* Legacy Browser Entries Banner */}
         {!isUsingOffline && !legacyBannerDismissed && legacyLocalEntries.length > 0 && (
           <div className="no-print bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-2xl px-4 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -1439,6 +1495,7 @@ export default function App() {
                 lang={lang}
                 hasEntries={sheetEntries.length > 0}
                 allEntries={allEntries}
+                sheetEntries={sheetEntries}
                 allPayments={allPayments}
                 workers={workers}
                 onSaveChartToDatabase={handleSaveChartToDatabase}
@@ -1554,6 +1611,11 @@ export default function App() {
             onThemeChange={setTheme}
             onSignOut={() => void handleSignOut()}
             onRestoreBackup={handleRestoreBackup}
+            onAppUpdateFound={(manifest, installed) => {
+              setInstalledAppVersion(installed);
+              setUpdateManifest(manifest);
+              setUpdateModalOpen(true);
+            }}
             t={t}
           />
         )}
@@ -1601,6 +1663,13 @@ export default function App() {
 
       <OfflineIndicator lang={lang} />
     </div>
+    <AppUpdateModal
+      open={updateModalOpen}
+      manifest={updateManifest}
+      installed={installedAppVersion}
+      lang={lang}
+      onClose={() => setUpdateModalOpen(false)}
+    />
     <PdfPreviewModal t={t} />
     </PdfViewerProvider>
   );

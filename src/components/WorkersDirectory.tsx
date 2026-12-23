@@ -158,14 +158,14 @@ export const WorkersDirectory: React.FC<WorkersDirectoryProps> = ({
   }, [workerRows, search]);
 
   return (
-    <div className="space-y-4">
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3 transition-colors">
+    <div className="space-y-2.5 sm:space-y-4">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl sm:rounded-2xl p-3 sm:p-5 space-y-2 sm:space-y-3 transition-colors">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
+            <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
               {t.workersDirectoryTitle}
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               {t.workersCount(workerRows.length)} · {t.workersDirectoryHint}
             </p>
           </div>
@@ -182,9 +182,9 @@ export const WorkersDirectory: React.FC<WorkersDirectoryProps> = ({
               );
             }}
             disabled={filtered.length === 0}
-            className="min-h-[40px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            className="min-h-[34px] sm:min-h-[40px] px-2.5 sm:px-3.5 rounded-lg sm:rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] sm:text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 inline-flex items-center gap-1 sm:gap-1.5 whitespace-nowrap cursor-pointer"
           >
-            <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
+            <FileDown className="w-3 h-3 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
             <span>{t.downloadWorkersPdf}</span>
           </button>
         </div>
@@ -194,7 +194,7 @@ export const WorkersDirectory: React.FC<WorkersDirectoryProps> = ({
             <div className="flex items-center gap-2">
               <div className="relative flex-1">
                 <Search
-                  className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                  className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-400 dark:text-slate-500 absolute left-3 sm:left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
                   aria-hidden="true"
                 />
                 <input
@@ -208,7 +208,7 @@ export const WorkersDirectory: React.FC<WorkersDirectoryProps> = ({
                   onCompositionEnd={(e) => setSearch(e.currentTarget.value)}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder={t.searchWorkerPlaceholder}
-                  className="w-full h-11 pl-10 pr-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-orange-600/20 focus:border-orange-600"
+                  className="w-full h-9 sm:h-11 pl-8.5 sm:pl-10 pr-3 rounded-lg sm:rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950 text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-orange-600/20 focus:border-orange-600"
                 />
               </div>
               <BengaliModeToggle
@@ -235,63 +235,59 @@ export const WorkersDirectory: React.FC<WorkersDirectoryProps> = ({
           {t.noMatchTitle}
         </div>
       ) : (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl sm:rounded-2xl divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden">
           {filtered.map((w) => {
             const isFullyPaid = w.totalPaid > 0 && w.due <= 0;
             const hasPayment = w.totalPaid > 0;
+            const hasDue = w.due > 0 && w.totalAmount > 0;
             const profileDoc = workers.find((doc) => doc.workerKey === w.workerKey) || null;
 
             return (
               <div
                 key={w.workerKey}
-                className={`p-4 sm:px-5 flex items-center justify-between gap-3 transition-colors ${
+                className={`p-2.5 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-4 transition-colors ${
                   isFullyPaid
-                    ? 'bg-blue-50/75 dark:bg-blue-950/30 hover:bg-blue-100/70 dark:hover:bg-blue-950/45'
+                    ? 'bg-amber-50/55 dark:bg-amber-950/15 hover:bg-amber-50/90 dark:hover:bg-amber-950/25'
+                    : hasDue
+                    ? 'hover:bg-red-50/30 dark:hover:bg-red-950/10'
                     : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/30'
                 }`}
               >
+                {/* Row 1 (full width on mobile): Icon + Name + Amount/Due — zero overlap */}
                 <button
                   type="button"
                   onClick={() => onSelectWorker(w.workerKey)}
-                  className="flex-1 flex items-center justify-between gap-3 min-w-0 text-left cursor-pointer"
+                  className="flex-1 flex items-center justify-between gap-2 sm:gap-3 min-w-0 text-left cursor-pointer"
                 >
-                  <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
                     <div
-                      className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
-                        isFullyPaid
-                          ? 'bg-blue-600 text-white'
+                      className={`w-7 h-7 sm:w-10 sm:h-10 rounded-full flex items-center justify-center shrink-0 ${
+                        hasPayment
+                          ? 'bg-amber-400 text-slate-950 shadow-2xs'
+                          : hasDue
+                          ? 'bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900/60 text-red-600 dark:text-red-400'
                           : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
                       }`}
+                      title={
+                        isFullyPaid
+                          ? t.paidBadgeLabel
+                          : hasPayment
+                          ? t.partiallyPaidBadge
+                          : undefined
+                      }
                     >
-                      {isFullyPaid ? (
-                        <Check className="w-4 h-4" aria-hidden="true" />
+                      {hasPayment ? (
+                        <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.75]" aria-hidden="true" />
                       ) : (
-                        <User className="w-4 h-4" aria-hidden="true" />
+                        <User className="w-3.5 h-3.5 sm:w-4 sm:h-4" aria-hidden="true" />
                       )}
                     </div>
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span
-                          className={`text-sm font-bold truncate ${
-                            isFullyPaid
-                              ? 'text-blue-900 dark:text-blue-200'
-                              : 'text-slate-900 dark:text-slate-100'
-                          }`}
-                        >
-                          {w.name}
-                        </span>
-                        {isFullyPaid ? (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-blue-600 text-white text-[10px] font-bold whitespace-nowrap">
-                            <Check className="w-2.5 h-2.5" aria-hidden="true" />
-                            <span>{t.paidBadgeLabel}</span>
-                          </span>
-                        ) : hasPayment ? (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-200 text-[10px] font-semibold whitespace-nowrap">
-                            <span>{t.partiallyPaidBadge}</span>
-                          </span>
-                        ) : null}
+
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                        {w.name}
                       </div>
-                      <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums truncate">
+                      <div className="hidden sm:block text-xs text-slate-500 dark:text-slate-400 tabular-nums truncate mt-0.5">
                         {t.daysCount(w.dayCount)}
                         {w.phone ? ` · ${w.phone}` : ''}
                         {w.lastDate ? ` · ${w.lastDate}` : ''}
@@ -299,96 +295,108 @@ export const WorkersDirectory: React.FC<WorkersDirectoryProps> = ({
                     </div>
                   </div>
 
-                  <div className="text-right font-mono tabular-nums shrink-0">
+                  <div className="text-right font-mono tabular-nums shrink-0 pl-1.5 sm:pl-2">
                     <div
-                      className={`text-sm font-bold ${
+                      className={`text-xs sm:text-sm font-bold ${
                         isFullyPaid
-                          ? 'text-blue-700 dark:text-blue-300'
+                          ? 'text-amber-700 dark:text-amber-400'
+                          : hasDue
+                          ? 'text-red-600 dark:text-red-400'
                           : 'text-slate-900 dark:text-slate-100'
                       }`}
                     >
                       {formatCleanNumber(w.totalAmount)} {t.currencyShort}
                     </div>
-                    {w.totalPaid > 0 ? (
-                      <div
-                        className={`text-[11px] font-semibold ${
-                          isFullyPaid
-                            ? 'text-blue-700 dark:text-blue-300'
-                            : 'text-amber-700 dark:text-amber-400'
-                        }`}
-                      >
-                        {w.due > 0
+                    {hasDue ? (
+                      <div className="text-[10.5px] sm:text-[11px] font-semibold text-red-600 dark:text-red-400 whitespace-nowrap">
+                        {w.totalPaid > 0
                           ? `${t.remainingDueLabel}: ${formatCleanNumber(w.due)} ${t.currencyShort}`
-                          : w.due < 0
-                          ? `${t.advancePaidLabel}: ${formatCleanNumber(Math.abs(w.due))} ${t.currencyShort}`
-                          : `${t.totalPaidLabel}: ${formatCleanNumber(w.totalPaid)} ${t.currencyShort}`}
+                          : `${formatCleanNumber(w.totalBricks)} ${t.bricksUnit}`}
+                      </div>
+                    ) : w.due < 0 ? (
+                      <div className="text-[10.5px] sm:text-[11px] font-semibold text-amber-700 dark:text-amber-400 whitespace-nowrap">
+                        {t.advancePaidLabel}: {formatCleanNumber(Math.abs(w.due))} {t.currencyShort}
+                      </div>
+                    ) : isFullyPaid ? (
+                      <div className="text-[10.5px] sm:text-[11px] font-semibold text-amber-700 dark:text-amber-400 whitespace-nowrap">
+                        {formatCleanNumber(w.totalPaid)} {t.currencyShort}
                       </div>
                     ) : (
-                      <div className="text-xs text-slate-500 dark:text-slate-400">
+                      <div className="text-[10.5px] sm:text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
                         {formatCleanNumber(w.totalBricks)} {t.bricksUnit}
                       </div>
                     )}
                   </div>
                 </button>
 
-                <div className="no-print flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const wEntries = toCalculatedEntries(
-                        allEntries.filter(
-                          (e) => (e.workerKey || normalizeWorkerKey(e.name)) === w.workerKey
-                        )
-                      ).sort((a, b) => b.sheetDate.localeCompare(a.sheetDate));
-                      const wPayments = allPayments.filter(
-                        (p) => (p.workerKey || normalizeWorkerKey(p.workerName)) === w.workerKey
-                      );
-                      const paidIds = computePaidEntryIds(allEntries, allPayments);
-                      void generateAndOpenPdf(() =>
-                        exportWorkerProfilePdf({
-                          workerName: w.name,
-                          profile: profileDoc,
-                          periodLabel: t.periodAll,
-                          entries: wEntries,
-                          payments: wPayments,
-                          sheetTitleById,
-                          paidEntryIds: paidIds,
-                          lifetimeEarned: w.totalAmount,
-                          lifetimePaid: w.totalPaid,
-                          lang,
-                        })
-                      );
-                    }}
-                    title={t.exportPdf}
-                    aria-label={`${t.exportPdf} - ${w.name}`}
-                    className="min-h-[36px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span className="hidden sm:inline">{t.exportPdf}</span>
-                  </button>
+                {/* Row 2 on mobile (inline right on desktop): Meta + Action Buttons */}
+                <div className="no-print flex items-center justify-between sm:justify-end gap-1.5 sm:gap-2 pl-9 sm:pl-0 shrink-0">
+                  <div className="sm:hidden text-[10.5px] text-slate-500 dark:text-slate-400 tabular-nums truncate min-w-0">
+                    {t.daysCount(w.dayCount)}
+                    {w.phone ? ` · ${w.phone}` : ''}
+                    {w.lastDate ? ` · ${w.lastDate}` : ''}
+                  </div>
 
-                  <button
-                    type="button"
-                    onClick={() => onPayWorker(w.workerKey, w.name)}
-                    className={`min-h-[36px] px-2.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 cursor-pointer ${
-                      isFullyPaid
-                        ? 'border-blue-300 dark:border-blue-800 bg-blue-600 text-white hover:bg-blue-700'
-                        : 'border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60'
-                    }`}
-                  >
-                    <Wallet className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span className="hidden sm:inline">
-                      {isFullyPaid ? t.paidBadgeLabel : t.payNowShort}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onSelectWorker(w.workerKey)}
-                    aria-label={w.name}
-                    className="w-8 h-9 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 flex items-center justify-center cursor-pointer"
-                  >
-                    <ChevronRight className="w-4 h-4" aria-hidden="true" />
-                  </button>
+                  <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const wEntries = toCalculatedEntries(
+                          allEntries.filter(
+                            (e) => (e.workerKey || normalizeWorkerKey(e.name)) === w.workerKey
+                          )
+                        ).sort((a, b) => b.sheetDate.localeCompare(a.sheetDate));
+                        const wPayments = allPayments.filter(
+                          (p) => (p.workerKey || normalizeWorkerKey(p.workerName)) === w.workerKey
+                        );
+                        const paidIds = computePaidEntryIds(allEntries, allPayments);
+                        void generateAndOpenPdf(() =>
+                          exportWorkerProfilePdf({
+                            workerName: w.name,
+                            profile: profileDoc,
+                            periodLabel: t.periodAll,
+                            entries: wEntries,
+                            payments: wPayments,
+                            sheetTitleById,
+                            paidEntryIds: paidIds,
+                            lifetimeEarned: w.totalAmount,
+                            lifetimePaid: w.totalPaid,
+                            lang,
+                          })
+                        );
+                      }}
+                      title={t.exportPdf}
+                      aria-label={`${t.exportPdf} - ${w.name}`}
+                      className="min-h-[30px] sm:min-h-[36px] px-2 sm:px-2.5 rounded-lg sm:rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] sm:text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <FileDown className="w-3 h-3 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
+                      <span className="hidden sm:inline">{t.exportPdf}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onPayWorker(w.workerKey, w.name)}
+                      className={`min-h-[30px] sm:min-h-[36px] px-2 sm:px-2.5 rounded-lg sm:rounded-xl border text-[11px] sm:text-xs font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                        isFullyPaid
+                          ? 'border-amber-400 dark:border-amber-600 bg-amber-400 text-slate-950 hover:bg-amber-500'
+                          : 'border-red-200 dark:border-red-900/60 bg-red-600 text-white hover:bg-red-700'
+                      }`}
+                    >
+                      <Wallet className="w-3 h-3 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
+                      <span>
+                        {isFullyPaid ? t.paidBadgeLabel : t.payNowShort}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onSelectWorker(w.workerKey)}
+                      aria-label={w.name}
+                      className="w-6 sm:w-8 h-7 sm:h-9 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 flex items-center justify-center cursor-pointer"
+                    >
+                      <ChevronRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" aria-hidden="true" />
+                    </button>
+                  </div>
                 </div>
               </div>
             );

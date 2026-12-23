@@ -98,10 +98,11 @@ export function computeWorkerPaymentSummaries(
 }
 
 /**
- * Returns the Set of entry IDs that should be highlighted as PAID (blue):
- * 1) Any entry explicitly selected when recording an active payment, OR
- * 2) All entries of a worker whose totalPaid >= totalEarned (fully settled), OR
- * 3) If a worker has unmapped payments, entries covered FIFO from oldest to newest.
+ * Returns the Set of entry IDs that have actually been paid:
+ * 1) Any entry explicitly saved on `payment.paidEntryIds` or in the payment→entries map.
+ * 2) For legacy payments created before explicit mapping existed (no saved entry IDs),
+ *    only match entries for that worker created ON OR BEFORE the payment itself
+ *    (so a brand-new entry added later is NEVER falsely marked paid).
  */
 export function computePaidEntryIds(
   entries: LedgerEntry[],
@@ -111,29 +112,32 @@ export function computePaidEntryIds(
   const activePaymentIds = new Set(payments.map((p) => p.id));
   const map = loadPaidEntriesMap();
 
-  // Track which workers already have explicit mapped entries
-  const mappedAmountByWorker = new Map<string, number>();
   const calculated = toCalculatedEntries(entries);
   const entryById = new Map(calculated.map((e) => [e.id, e]));
+  const unmappedPaymentsByWorker = new Map<string, PaymentRecord[]>();
 
   for (const payment of payments) {
-    const mapped = map[payment.id];
-    if (Array.isArray(mapped) && mapped.length > 0) {
-      let validFound = false;
-      for (const eid of mapped) {
+    const explicitIds =
+      Array.isArray(payment.paidEntryIds) && payment.paidEntryIds.length > 0
+        ? payment.paidEntryIds
+        : Array.isArray(map[payment.id]) && map[payment.id].length > 0
+        ? map[payment.id]
+        : null;
+
+    if (explicitIds) {
+      for (const eid of explicitIds) {
         if (entryById.has(eid)) {
           paidIds.add(eid);
-          validFound = true;
         }
       }
-      if (validFound) {
-        const wKey = payment.workerKey || normalizeWorkerKey(payment.workerName);
-        mappedAmountByWorker.set(
-          wKey,
-          Math.round(((mappedAmountByWorker.get(wKey) ?? 0) + payment.amount) * 100) / 100
-        );
-      }
+      continue;
     }
+
+    // Legacy payment without explicit entry list — hold for date-bounded FIFO only
+    const wKey = payment.workerKey || normalizeWorkerKey(payment.workerName);
+    const list = unmappedPaymentsByWorker.get(wKey) || [];
+    list.push(payment);
+    unmappedPaymentsByWorker.set(wKey, list);
   }
 
   // Clean up deleted payments from localStorage map
@@ -148,8 +152,7 @@ export function computePaidEntryIds(
     savePaidEntriesMap(map);
   }
 
-  // Group entries by worker for full-settlement and FIFO fallback
-  const workerSummaries = computeWorkerPaymentSummaries(entries, payments);
+  // Group entries by worker for strictly time-bounded legacy fallback
   const entriesByWorker = new Map<string, typeof calculated>();
   for (const e of calculated) {
     const key = e.workerKey || normalizeWorkerKey(e.name);
@@ -158,28 +161,32 @@ export function computePaidEntryIds(
     entriesByWorker.set(key, list);
   }
 
-  for (const [wKey, list] of entriesByWorker.entries()) {
-    const summary = workerSummaries.get(wKey);
-    if (!summary || !summary.hasAnyPayment) continue;
+  for (const [wKey, legacyPayments] of unmappedPaymentsByWorker.entries()) {
+    const workerEntries = entriesByWorker.get(wKey);
+    if (!workerEntries || workerEntries.length === 0) continue;
 
-    if (summary.isFullyPaid) {
-      for (const e of list) paidIds.add(e.id);
-      continue;
-    }
-
-    // Cover unmapped paid amount FIFO (oldest date first)
-    const alreadyMappedPaid = mappedAmountByWorker.get(wKey) ?? 0;
-    let remainingToAllocate = Math.max(0, summary.totalPaid - alreadyMappedPaid);
-    if (remainingToAllocate <= 0) continue;
-
-    const chronological = [...list].sort(
+    const sortedPayments = [...legacyPayments].sort(
+      (a, b) => a.paymentDate.localeCompare(b.paymentDate) || a.createdAtMs - b.createdAtMs
+    );
+    const sortedEntries = [...workerEntries].sort(
       (a, b) => a.sheetDate.localeCompare(b.sheetDate) || a.createdAt - b.createdAt
     );
-    for (const e of chronological) {
-      if (paidIds.has(e.id)) continue;
-      if (remainingToAllocate + 0.01 >= e.totalAmount && e.totalAmount > 0) {
-        paidIds.add(e.id);
-        remainingToAllocate = Math.round((remainingToAllocate - e.totalAmount) * 100) / 100;
+
+    for (const payment of sortedPayments) {
+      let remaining = payment.amount;
+      if (remaining <= 0) continue;
+
+      for (const e of sortedEntries) {
+        if (paidIds.has(e.id)) continue;
+        // CRITICAL: Never apply a payment to an entry from a later day or added after the payment
+        if (e.sheetDate > payment.paymentDate) continue;
+        if (payment.createdAtMs > 0 && e.createdAt > 0 && e.createdAt > payment.createdAtMs) {
+          continue;
+        }
+        if (e.totalAmount > 0 && remaining + 0.01 >= e.totalAmount) {
+          paidIds.add(e.id);
+          remaining = Math.round((remaining - e.totalAmount) * 100) / 100;
+        }
       }
     }
   }

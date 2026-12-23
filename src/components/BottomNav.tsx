@@ -42,7 +42,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
       <div
         className={`grid ${
           items.length === 5 ? 'grid-cols-5' : 'grid-cols-4'
-        } items-center h-[60px] max-w-lg mx-auto px-1`}
+        } items-center h-[52px] max-w-lg mx-auto px-1`}
       >
         {items.map((item) => {
           const Icon = item.icon;
@@ -53,14 +53,14 @@ export const BottomNav: React.FC<BottomNavProps> = ({
               type="button"
               onClick={() => onSelectTab(item.id)}
               aria-current={active ? 'page' : undefined}
-              className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-xl transition-colors cursor-pointer ${
+              className={`min-h-[40px] flex flex-col items-center justify-center gap-0.5 rounded-xl transition-colors cursor-pointer ${
                 active
                   ? 'text-orange-700 dark:text-orange-400 font-semibold'
                   : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
-              <Icon className="w-[20px] h-[20px] shrink-0" aria-hidden="true" />
-              <span className="text-[10px] leading-tight truncate max-w-[72px] whitespace-nowrap">
+              <Icon className="w-[17px] h-[17px] shrink-0" aria-hidden="true" />
+              <span className="text-[9.5px] leading-tight truncate max-w-[68px] whitespace-nowrap">
                 {item.label}
               </span>
             </button>

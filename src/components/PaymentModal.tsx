@@ -237,9 +237,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     const unpaidIds = target.workerEntries
       .filter((e) => !alreadyPaidEntryIds?.has(e.id))
       .map((e) => e.id);
-    setSelectedEntryIds(
-      unpaidIds.length > 0 ? unpaidIds : target.workerEntries.map((e) => e.id)
-    );
+    setSelectedEntryIds(unpaidIds);
     setDeductedEntryIds([]);
     setPostToTelegram(canPostTelegram);
     setValidationError(null);
@@ -993,11 +991,13 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                         <div
                           key={entry.id}
                           className={`px-3 py-2 flex items-center justify-between gap-2 text-xs transition-colors ${
-                            isDeducted
-                              ? 'bg-rose-50/90 dark:bg-rose-950/35'
-                              : checked || wasPaidBefore
-                              ? 'bg-blue-50/85 dark:bg-blue-950/35'
-                              : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                              isDeducted
+                                ? 'bg-rose-50/90 dark:bg-rose-950/35'
+                                : wasPaidBefore
+                                ? 'bg-amber-50/65 dark:bg-amber-950/20'
+                                : checked
+                                ? 'bg-emerald-50/65 dark:bg-emerald-950/20'
+                                : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
                           }`}
                         >
                           <label className="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer">
@@ -1005,7 +1005,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                               type="checkbox"
                               checked={checked}
                               onChange={() => toggleEntry(entry.id)}
-                              className="w-4 h-4 rounded accent-blue-600 shrink-0"
+                              className="w-4 h-4 rounded accent-amber-500 shrink-0"
                             />
                             <div className="min-w-0">
                               <div className="flex flex-wrap items-center gap-1.5">
@@ -1013,8 +1013,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                                   className={`font-semibold truncate ${
                                     isDeducted
                                       ? 'line-through text-rose-700 dark:text-rose-300'
-                                      : checked || wasPaidBefore
-                                      ? 'text-blue-900 dark:text-blue-200'
+                                      : wasPaidBefore
+                                      ? 'text-amber-900 dark:text-amber-200'
                                       : 'text-slate-800 dark:text-slate-100'
                                   }`}
                                 >
@@ -1026,13 +1026,9 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                                     <span>{lang === 'bn' ? 'মাইনাস' : 'Minus'}</span>
                                   </span>
                                 ) : wasPaidBefore ? (
-                                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-blue-600 text-white text-[10px] font-bold">
-                                    <Check className="w-2.5 h-2.5" aria-hidden="true" />
+                                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[10px] font-bold">
+                                    <Check className="w-2.5 h-2.5 stroke-[3]" aria-hidden="true" />
                                     <span>{t.paidBadgeLabel}</span>
-                                  </span>
-                                ) : checked ? (
-                                  <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-900/70 text-blue-800 dark:text-blue-200 text-[10px] font-bold">
-                                    ✓
                                   </span>
                                 ) : null}
                               </div>
@@ -1047,9 +1043,9 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                               className={`font-mono tabular-nums font-bold ${
                                 isDeducted
                                   ? 'text-rose-700 dark:text-rose-400'
-                                  : checked || wasPaidBefore
-                                  ? 'text-blue-700 dark:text-blue-300'
-                                  : 'text-emerald-700 dark:text-emerald-400'
+                                  : wasPaidBefore
+                                  ? 'text-amber-700 dark:text-amber-400'
+                                  : 'text-red-600 dark:text-red-400'
                               }`}
                             >
                               {isDeducted ? '−' : ''}

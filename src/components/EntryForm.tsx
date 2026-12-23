@@ -129,56 +129,56 @@ export const EntryForm: React.FC<EntryFormProps> = ({
   return (
     <section
       aria-label={t.formHeading}
-      className="no-print bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 transition-colors"
+      className="no-print bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl sm:rounded-2xl p-3 sm:p-5 transition-colors"
     >
-      <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      <form onSubmit={(e) => void handleSubmit(e)} className="space-y-2.5 sm:space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+          <h2 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100">
             {t.formHeading}
           </h2>
           <div
             role="group"
             aria-label="Input Mode"
-            className="inline-flex items-center p-1 bg-slate-100 dark:bg-slate-800 rounded-xl shrink-0"
+            className="inline-flex items-center p-0.5 sm:p-1 bg-slate-100 dark:bg-slate-800 rounded-lg sm:rounded-xl shrink-0"
           >
             <button
               type="button"
               onClick={() => setInputMode('wheel')}
               aria-pressed={inputMode === 'wheel'}
-              className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+              className={`min-h-[30px] sm:min-h-[36px] px-2.5 sm:px-3 rounded-md sm:rounded-lg text-[11px] sm:text-xs font-semibold inline-flex items-center gap-1 sm:gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
                 inputMode === 'wheel'
                   ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-2xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
-              <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+              <SlidersHorizontal className="w-3 h-3 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
               <span>{t.wheelModeLabel}</span>
             </button>
             <button
               type="button"
               onClick={() => setInputMode('keypad')}
               aria-pressed={inputMode === 'keypad'}
-              className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+              className={`min-h-[30px] sm:min-h-[36px] px-2.5 sm:px-3 rounded-md sm:rounded-lg text-[11px] sm:text-xs font-semibold inline-flex items-center gap-1 sm:gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
                 inputMode === 'keypad'
                   ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-2xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
-              <Keyboard className="w-3.5 h-3.5" aria-hidden="true" />
+              <Keyboard className="w-3 h-3 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
               <span>{t.keypadModeLabel}</span>
             </button>
           </div>
         </div>
 
         <div>
-          <div className="flex items-center justify-between gap-2 mb-1.5">
+          <div className="flex items-center justify-between gap-2 mb-1 sm:mb-1.5">
             <label
               htmlFor="entry-name-input"
-              className="block text-xs font-medium text-slate-600 dark:text-slate-400"
+              className="block text-[11px] sm:text-xs font-medium text-slate-600 dark:text-slate-400"
             >
               {t.nameLabel}
             </label>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1 sm:gap-1.5">
               <BengaliModeToggle
                 enabled={bnPhonetic}
                 onToggle={() => setBnPhonetic((prev) => !prev)}
@@ -187,13 +187,13 @@ export const EntryForm: React.FC<EntryFormProps> = ({
               <button
                 type="button"
                 onClick={() => setShowBnKeyboard((prev) => !prev)}
-                className={`h-7 px-2.5 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                className={`h-6.5 sm:h-7 px-2 sm:px-2.5 rounded-lg border text-[10.5px] sm:text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
                   showBnKeyboard
                     ? 'bg-orange-600 border-orange-600 text-white'
                     : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700'
                 }`}
               >
-                <Keyboard className="w-3.5 h-3.5" aria-hidden="true" />
+                <Keyboard className="w-3 h-3 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
                 <span>বাংলা কিবোর্ড</span>
               </button>
             </div>
@@ -261,7 +261,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
                 ? `${t.namePlaceholder} (যেমন: tapos → তাপস)`
                 : t.namePlaceholder
             }
-            className="w-full h-11 px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-semibold text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-orange-600/20 focus:border-orange-600 transition-colors"
+            className="w-full h-9 sm:h-11 px-3 sm:px-3.5 rounded-lg sm:rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-orange-600/20 focus:border-orange-600 transition-colors"
           />
           <BengaliPhoneticSuggestions
             value={name}
@@ -288,10 +288,10 @@ export const EntryForm: React.FC<EntryFormProps> = ({
 
         {existingNames.length > 0 && (
           <div>
-            <div className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">
+            <div className="text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400 mb-1 sm:mb-1.5">
               {t.quickPickNamesLabel}
             </div>
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap gap-1 sm:gap-1.5">
               {existingNames.slice(0, 12).map((savedName) => {
                 const isSelected = name.trim().toLowerCase() === savedName.toLowerCase();
                 return (
@@ -299,7 +299,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
                     key={savedName}
                     type="button"
                     onClick={() => handleSelectSavedName(savedName)}
-                    className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
+                    className={`min-h-[30px] sm:min-h-[36px] px-2.5 sm:px-3 py-0.5 sm:py-1 rounded-lg text-[11px] sm:text-xs font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
                       isSelected
                         ? 'bg-slate-900 dark:bg-orange-600 text-white border-slate-900 dark:border-orange-600'
                         : 'bg-slate-50 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -331,12 +331,12 @@ export const EntryForm: React.FC<EntryFormProps> = ({
             <button
               type="submit"
               disabled={submitting}
-              className="w-full min-h-[48px] px-5 rounded-xl bg-slate-900 dark:bg-orange-600 text-white text-sm font-semibold hover:bg-slate-800 dark:hover:bg-orange-500 active:scale-[0.99] disabled:opacity-60 transition-all inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
+              className="w-full min-h-[40px] sm:min-h-[48px] px-4 sm:px-5 rounded-lg sm:rounded-xl bg-slate-900 dark:bg-orange-600 text-white text-xs sm:text-sm font-semibold hover:bg-slate-800 dark:hover:bg-orange-500 active:scale-[0.99] disabled:opacity-60 transition-all inline-flex items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap cursor-pointer"
             >
-              <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" aria-hidden="true" />
               <span>{t.addButton}</span>
               {preview && (
-                <span className="font-mono tabular-nums text-xs opacity-90">
+                <span className="font-mono tabular-nums text-[11px] sm:text-xs opacity-90">
                   ({formatCleanNumber(preview.q1)} × {formatCleanNumber(preview.q2)} ={' '}
                   {formatCleanNumber(preview.bricks)})
                 </span>
@@ -344,11 +344,11 @@ export const EntryForm: React.FC<EntryFormProps> = ({
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-[1fr_auto_1fr_auto] gap-2 sm:gap-3 items-end">
+          <div className="grid grid-cols-[1fr_auto_1fr_auto] gap-1.5 sm:gap-3 items-end">
             <div>
               <label
                 htmlFor="entry-qty1-input"
-                className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
+                className="block text-[11px] sm:text-xs font-medium text-slate-600 dark:text-slate-400 mb-1 sm:mb-1.5"
               >
                 {t.qty1Label}
               </label>
@@ -364,13 +364,13 @@ export const EntryForm: React.FC<EntryFormProps> = ({
                 }}
                 placeholder={t.qty1Placeholder}
                 autoComplete="off"
-                className="w-full h-11 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono tabular-nums text-sm font-semibold text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-orange-600/20 focus:border-orange-600 transition-colors"
+                className="w-full h-9 sm:h-11 px-2.5 sm:px-3 rounded-lg sm:rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono tabular-nums text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-orange-600/20 focus:border-orange-600 transition-colors"
               />
             </div>
 
             <div
               aria-hidden="true"
-              className="flex h-11 items-center justify-center text-slate-400 dark:text-slate-500 font-mono text-base select-none"
+              className="flex h-9 sm:h-11 items-center justify-center text-slate-400 dark:text-slate-500 font-mono text-sm sm:text-base select-none"
             >
               ×
             </div>
@@ -378,7 +378,7 @@ export const EntryForm: React.FC<EntryFormProps> = ({
             <div>
               <label
                 htmlFor="entry-qty2-input"
-                className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
+                className="block text-[11px] sm:text-xs font-medium text-slate-600 dark:text-slate-400 mb-1 sm:mb-1.5"
               >
                 {t.qty2Label}
               </label>
@@ -394,38 +394,38 @@ export const EntryForm: React.FC<EntryFormProps> = ({
                 }}
                 placeholder={t.qty2Placeholder}
                 autoComplete="off"
-                className="w-full h-11 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono tabular-nums text-sm font-semibold text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-orange-600/20 focus:border-orange-600 transition-colors"
+                className="w-full h-9 sm:h-11 px-2.5 sm:px-3 rounded-lg sm:rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono tabular-nums text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-orange-600/20 focus:border-orange-600 transition-colors"
               />
             </div>
 
             <button
               type="submit"
               disabled={submitting}
-              className="h-11 px-4 sm:px-5 rounded-xl bg-slate-900 dark:bg-orange-600 text-white text-sm font-semibold hover:bg-slate-800 dark:hover:bg-orange-500 active:scale-[0.99] disabled:opacity-60 transition-all inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              className="h-9 sm:h-11 px-3 sm:px-5 rounded-lg sm:rounded-xl bg-slate-900 dark:bg-orange-600 text-white text-xs sm:text-sm font-semibold hover:bg-slate-800 dark:hover:bg-orange-500 active:scale-[0.99] disabled:opacity-60 transition-all inline-flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" aria-hidden="true" />
               <span>{t.addButton}</span>
             </button>
           </div>
         )}
 
-        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <label className="inline-flex items-center gap-2 text-slate-600 dark:text-slate-300 cursor-pointer select-none min-h-[32px]">
+        <div className="pt-2 sm:pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-2 text-[11px] sm:text-xs">
+          <div className="flex flex-wrap items-center gap-x-3 sm:gap-x-4 gap-y-1 sm:gap-y-2">
+            <label className="inline-flex items-center gap-1.5 sm:gap-2 text-slate-600 dark:text-slate-300 cursor-pointer select-none min-h-[28px] sm:min-h-[32px]">
               <input
                 type="checkbox"
                 checked={keepName}
                 onChange={(e) => setKeepName(e.target.checked)}
-                className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-orange-600 focus:ring-orange-600 cursor-pointer"
+                className="w-3.5 h-3.5 sm:w-4 sm:h-4 rounded border-slate-300 dark:border-slate-600 text-orange-600 focus:ring-orange-600 cursor-pointer"
               />
               <span>{t.keepNameToggle}</span>
             </label>
-            <label className="inline-flex items-center gap-2 text-slate-600 dark:text-slate-300 cursor-pointer select-none min-h-[32px]">
+            <label className="inline-flex items-center gap-1.5 sm:gap-2 text-slate-600 dark:text-slate-300 cursor-pointer select-none min-h-[28px] sm:min-h-[32px]">
               <input
                 type="checkbox"
                 checked={keepNumbers}
                 onChange={(e) => setKeepNumbers(e.target.checked)}
-                className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-orange-600 focus:ring-orange-600 cursor-pointer"
+                className="w-3.5 h-3.5 sm:w-4 sm:h-4 rounded border-slate-300 dark:border-slate-600 text-orange-600 focus:ring-orange-600 cursor-pointer"
               />
               <span>{t.keepNumbersToggle}</span>
             </label>
