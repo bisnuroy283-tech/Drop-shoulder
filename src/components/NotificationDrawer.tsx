@@ -3,7 +3,9 @@ import {
   Bell,
   Calendar,
   Check,
+  Download,
   MessageSquare,
+  Rocket,
   Trash2,
   X,
 } from 'lucide-react';
@@ -11,6 +13,10 @@ import type { TranslationStrings } from '../i18n/translations';
 import type { AppNotificationItem, Language } from '../types/ledger';
 import { formatCleanNumber, formatSheetDateParts } from '../utils/ledger';
 import { formatPaymentMethodLabel } from '../utils/paymentNotifications';
+import {
+  getNotificationPermissionState,
+  requestAppNotificationPermission,
+} from '../utils/appUpdater';
 import { sendTextBeeSms } from '../services/textbeePublisher';
 import {
   getSentSmsIdSet,
@@ -29,6 +35,7 @@ interface NotificationDrawerProps {
   onMarkAllRead: () => void;
   onClearAll: () => void;
   onOpenWorkerProfile: (workerKey: string) => void;
+  onOpenUpdateModal?: () => void;
   t: TranslationStrings;
 }
 
@@ -40,6 +47,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
   onMarkAllRead,
   onClearAll,
   onOpenWorkerProfile,
+  onOpenUpdateModal,
   t,
 }) => {
   const [sendingId, setSendingId] = useState<string | null>(null);
@@ -51,10 +59,19 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
   useEffect(() => {
     return subscribeSmsSentRegistry(() => setSentIds(getSentSmsIdSet()));
   }, []);
-  const [perm, setPerm] = useState<NotificationPermission>(() =>
-    typeof window !== 'undefined' && 'Notification' in window
-      ? Notification.permission
-      : 'denied'
+  const [perm, setPerm] = useState<'granted' | 'denied' | 'default' | 'unsupported'>(() =>
+    getNotificationPermissionState()
+  );
+
+  useEffect(() => {
+    if (open) {
+      setPerm(getNotificationPermissionState());
+    }
+  }, [open]);
+
+  const updateItems = useMemo(
+    () => notifications.filter((n) => n.kind === 'update'),
+    [notifications]
   );
 
   const groupedByDate = useMemo(() => {
@@ -67,6 +84,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
       }
     >();
     for (const item of notifications) {
+      if (item.kind === 'update') continue;
       const dateKey = item.paymentDate || '—';
       const existing = map.get(dateKey);
       if (existing) {
@@ -86,13 +104,8 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
   if (!open) return null;
 
   const handleEnableDeviceNotif = async () => {
-    if (typeof window === 'undefined' || !('Notification' in window)) return;
-    try {
-      const next = await Notification.requestPermission();
-      setPerm(next);
-    } catch {
-      // Ignore
-    }
+    const granted = await requestAppNotificationPermission();
+    setPerm(granted ? 'granted' : getNotificationPermissionState());
   };
 
   const handleDirectSms = async (item: AppNotificationItem) => {
@@ -163,7 +176,7 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
         </div>
 
         <div className="px-5 py-2.5 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70 dark:bg-slate-950/50">
-          {typeof window !== 'undefined' && 'Notification' in window && perm !== 'granted' ? (
+          {perm !== 'granted' && perm !== 'unsupported' ? (
             <button
               type="button"
               onClick={() => void handleEnableDeviceNotif()}
@@ -171,9 +184,13 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
             >
               {t.enableDeviceNotifButton}
             </button>
-          ) : (
+          ) : perm === 'granted' ? (
             <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
               {t.deviceNotifEnabledNotice}
+            </span>
+          ) : (
+            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              {lang === 'bn' ? 'ইন-অ্যাপ নোটিফিকেশন চালু আছে' : 'In-app notifications active'}
             </span>
           )}
 
@@ -199,6 +216,47 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+          {updateItems.length > 0 && (
+            <div className="divide-y divide-orange-100 dark:divide-orange-900/40 bg-orange-50/60 dark:bg-orange-950/20">
+              {updateItems.map((item) => (
+                <div key={item.id} className="p-4 space-y-2.5">
+                  <div className="flex items-start gap-2.5">
+                    <div className="w-8 h-8 rounded-lg bg-orange-600 text-white flex items-center justify-center shrink-0 mt-0.5">
+                      <Rocket className="w-4 h-4" aria-hidden="true" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                        {item.title}
+                      </div>
+                      <p className="text-xs text-slate-700 dark:text-slate-300 mt-0.5 leading-relaxed whitespace-pre-line">
+                        {item.body}
+                      </p>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums mt-1">
+                        {item.paymentDate}
+                        {item.updateVersionName ? ` · v${item.updateVersionName}` : ''}
+                      </div>
+                    </div>
+                  </div>
+                  {onOpenUpdateModal && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenUpdateModal();
+                      }}
+                      className="min-h-[34px] px-3.5 rounded-lg bg-orange-600 hover:bg-orange-500 text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>
+                        {lang === 'bn' ? 'এখনই আপডেট করুন' : 'Update Now'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
           {notifications.length === 0 ? (
             <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
               {t.noNotificationsYet}

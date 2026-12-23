@@ -1,6 +1,6 @@
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { Bell, Send } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Bell, Download, Rocket, Send } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminPanelView } from './components/AdminPanelView';
 import { AppUpdateModal } from './components/AppUpdateModal';
 import { BottomNav } from './components/BottomNav';
@@ -116,6 +116,7 @@ import {
   getDismissedVersionCode,
   getInstalledAppVersion,
   loadUpdateConfig,
+  sendUpdateDeviceNotification,
   type AppUpdateManifest,
   type InstalledAppVersion,
 } from './utils/appUpdater';
@@ -185,6 +186,71 @@ export default function App() {
   const [updateManifest, setUpdateManifest] = useState<AppUpdateManifest | null>(null);
   const [installedAppVersion, setInstalledAppVersion] = useState<InstalledAppVersion>(() =>
     getInstalledAppVersion()
+  );
+  const lastUpdateCheckMsRef = useRef<number>(0);
+
+  const notifyAndRecordUpdate = useCallback(
+    (
+      manifest: AppUpdateManifest,
+      installed: InstalledAppVersion,
+      options?: { openModal?: boolean; forceDeviceNotif?: boolean }
+    ) => {
+      setInstalledAppVersion(installed);
+      setUpdateManifest(manifest);
+      if (options?.openModal !== false) {
+        setUpdateModalOpen(true);
+      }
+
+      const title =
+        lang === 'bn'
+          ? `নতুন আপডেট পাওয়া গেছে (v${manifest.versionName})`
+          : `New Update Available (v${manifest.versionName})`;
+      const fallbackBody =
+        lang === 'bn'
+          ? `বর্তমান v${installed.versionName} থেকে v${manifest.versionName} ইনস্টল করতে ট্যাপ করুন।`
+          : `Tap to update from v${installed.versionName} to v${manifest.versionName}.`;
+      const body = manifest.releaseNotes.trim() || fallbackBody;
+      const notifId = `app-update-${manifest.versionCode}`;
+
+      setNotifications((prev) => {
+        const exists = prev.find((n) => n.id === notifId);
+        const updateItem: AppNotificationItem = {
+          id: notifId,
+          kind: 'update',
+          title,
+          body,
+          workerKey: '',
+          workerName: '',
+          workerPhone: '',
+          amount: 0,
+          remainingDue: 0,
+          paymentDate: getTodayIsoDate(),
+          method: 'other',
+          smsText: '',
+          updateVersionCode: manifest.versionCode,
+          updateVersionName: manifest.versionName,
+          createdAtMs: Date.now(),
+          read: exists ? exists.read : false,
+        };
+        const rest = prev.filter((n) => n.id !== notifId);
+        const next = [updateItem, ...rest].slice(0, 25);
+        saveStoredNotifications(next);
+        return next;
+      });
+
+      void sendUpdateDeviceNotification({
+        title,
+        body,
+        versionCode: manifest.versionCode,
+        force: options?.forceDeviceNotif,
+        onOpenUpdate: () => {
+          setInstalledAppVersion(installed);
+          setUpdateManifest(manifest);
+          setUpdateModalOpen(true);
+        },
+      });
+    },
+    [lang]
   );
 
   useEffect(() => {
@@ -383,31 +449,66 @@ export default function App() {
     };
   }, [lang]);
 
-  // Silent auto-check for self-hosted APK updates when the app opens
+  // Silent auto-check for self-hosted APK updates on open, resume, online, and every 30 min
   useEffect(() => {
-    const cfg = loadUpdateConfig();
-    if (!cfg.autoCheckOnOpen || !cfg.manifestUrl) return;
-    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-
     let cancelled = false;
-    const timer = window.setTimeout(() => {
+
+    const runUpdateCheck = (force = false) => {
+      const cfg = loadUpdateConfig();
+      if (!cfg.autoCheckOnOpen || !cfg.manifestUrl) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      const now = Date.now();
+      if (!force && now - lastUpdateCheckMsRef.current < 10 * 60 * 1000) return;
+      lastUpdateCheckMsRef.current = now;
+
       void checkForAppUpdate(cfg.manifestUrl).then((res) => {
         if (cancelled || !res.ok || !res.hasUpdate || !res.manifest) return;
         const dismissed = getDismissedVersionCode();
-        if (!res.manifest.forceUpdate && res.manifest.versionCode <= dismissed) {
-          return;
-        }
-        setInstalledAppVersion(res.installed);
-        setUpdateManifest(res.manifest);
-        setUpdateModalOpen(true);
+        const shouldOpenModal =
+          res.manifest.forceUpdate || res.manifest.versionCode > dismissed;
+        notifyAndRecordUpdate(res.manifest, res.installed, {
+          openModal: shouldOpenModal,
+        });
       });
-    }, 1800);
+    };
+
+    const timer = window.setTimeout(() => runUpdateCheck(true), 1800);
+    const intervalId = window.setInterval(() => runUpdateCheck(false), 30 * 60 * 1000);
+    const handleOnline = () => runUpdateCheck(false);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        runUpdateCheck(false);
+      }
+    };
+    const handleOpenFromNativeNotif = () => {
+      if (updateManifest) {
+        setUpdateModalOpen(true);
+        return;
+      }
+      const cfg = loadUpdateConfig();
+      if (cfg.manifestUrl) {
+        void checkForAppUpdate(cfg.manifestUrl).then((res) => {
+          if (cancelled || !res.ok || !res.hasUpdate || !res.manifest) return;
+          setInstalledAppVersion(res.installed);
+          setUpdateManifest(res.manifest);
+          setUpdateModalOpen(true);
+        });
+      }
+    };
+
+    window.addEventListener('online', handleOnline);
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('android-open-update-modal', handleOpenFromNativeNotif);
 
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
+      window.clearInterval(intervalId);
+      window.removeEventListener('online', handleOnline);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('android-open-update-modal', handleOpenFromNativeNotif);
     };
-  }, []);
+  }, [notifyAndRecordUpdate, updateManifest]);
 
   const sheets = isUsingOffline ? offlineData.sheets : cloudSheets;
   const workers = isUsingOffline ? offlineData.workers : cloudWorkers;
@@ -1375,6 +1476,33 @@ export default function App() {
           </div>
         )}
 
+        {/* Available App Update Banner (stays accessible after tapping Later) */}
+        {updateManifest && !updateModalOpen && (
+          <div
+            role="status"
+            className="no-print bg-orange-50 dark:bg-orange-950/40 border border-orange-200 dark:border-orange-900/70 rounded-xl sm:rounded-2xl px-3 sm:px-4 py-2.5 sm:py-3 flex items-center justify-between gap-2.5 text-xs text-orange-950 dark:text-orange-100"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Rocket className="w-4 h-4 text-orange-600 dark:text-orange-400 shrink-0" aria-hidden="true" />
+              <div className="min-w-0 truncate">
+                <span className="font-bold">
+                  {lang === 'bn'
+                    ? `নতুন আপডেট আছে: v${updateManifest.versionName}`
+                    : `Update available: v${updateManifest.versionName}`}
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setUpdateModalOpen(true)}
+              className="min-h-[30px] sm:min-h-[34px] px-2.5 sm:px-3.5 rounded-lg bg-orange-600 hover:bg-orange-500 text-white text-[11px] sm:text-xs font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+            >
+              <Download className="w-3 h-3 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
+              <span>{lang === 'bn' ? 'আপডেট করুন' : 'Update'}</span>
+            </button>
+          </div>
+        )}
+
         {/* Live Payment Notification Banner */}
         {paymentToast && (
           <div
@@ -1612,9 +1740,10 @@ export default function App() {
             onSignOut={() => void handleSignOut()}
             onRestoreBackup={handleRestoreBackup}
             onAppUpdateFound={(manifest, installed) => {
-              setInstalledAppVersion(installed);
-              setUpdateManifest(manifest);
-              setUpdateModalOpen(true);
+              notifyAndRecordUpdate(manifest, installed, {
+                openModal: true,
+                forceDeviceNotif: true,
+              });
             }}
             t={t}
           />
@@ -1649,6 +1778,20 @@ export default function App() {
           saveStoredNotifications([]);
         }}
         onOpenWorkerProfile={handleOpenWorkerProfile}
+        onOpenUpdateModal={
+          updateManifest
+            ? () => setUpdateModalOpen(true)
+            : () => {
+                const cfg = loadUpdateConfig();
+                if (cfg.manifestUrl) {
+                  void checkForAppUpdate(cfg.manifestUrl).then((res) => {
+                    if (res.ok && res.hasUpdate && res.manifest) {
+                      notifyAndRecordUpdate(res.manifest, res.installed, { openModal: true });
+                    }
+                  });
+                }
+              }
+        }
         t={t}
       />
 

@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Bell,
+  BellRing,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -17,12 +19,15 @@ import {
   buildUpdateManifestJson,
   checkForAppUpdate,
   getInstalledAppVersion,
+  getNotificationPermissionState,
   isNativeUpdaterAvailable,
   loadUpdateConfig,
   normalizeDirectApkUrl,
   normalizeDirectDownloadUrl,
   openInstallPermissionSettings,
+  requestAppNotificationPermission,
   saveUpdateConfig,
+  sendUpdateDeviceNotification,
   validateStrictHttpsUrl,
   type AppUpdateManifest,
   type InstalledAppVersion,
@@ -65,6 +70,10 @@ export const AppUpdateSettingsCard: React.FC<AppUpdateSettingsCardProps> = ({
   const [genReleaseNotes, setGenReleaseNotes] = useState('');
   const [genForceUpdate, setGenForceUpdate] = useState(false);
   const [copiedJson, setCopiedJson] = useState(false);
+  const [notifPerm, setNotifPerm] = useState<
+    'granted' | 'denied' | 'default' | 'unsupported'
+  >(() => getNotificationPermissionState());
+  const [testingNotif, setTestingNotif] = useState(false);
 
   const manifestInputRef = useRef<HTMLInputElement>(null);
   const apkUrlInputRef = useRef<HTMLInputElement>(null);
@@ -75,6 +84,76 @@ export const AppUpdateSettingsCard: React.FC<AppUpdateSettingsCardProps> = ({
       setManifestUrl(cfg.manifestUrl);
     }
   }, [manifestUrl]);
+
+  useEffect(() => {
+    const syncPerm = () => setNotifPerm(getNotificationPermissionState());
+    window.addEventListener('focus', syncPerm);
+    document.addEventListener('visibilitychange', syncPerm);
+    return () => {
+      window.removeEventListener('focus', syncPerm);
+      document.removeEventListener('visibilitychange', syncPerm);
+    };
+  }, []);
+
+  const handleEnableNotifications = async () => {
+    const granted = await requestAppNotificationPermission();
+    const state = granted ? 'granted' : getNotificationPermissionState();
+    setNotifPerm(state);
+    setFeedback({
+      ok: granted,
+      text: granted
+        ? lang === 'bn'
+          ? 'আপডেট নোটিফিকেশন চালু হয়েছে ✓ নতুন ভার্সন এলেই আপনার ফোনে নোটিফিকেশন যাবে।'
+          : 'Update notifications enabled ✓ You will be notified when a new version is available.'
+        : lang === 'bn'
+        ? 'নোটিফিকেশন পারমিশন চালু করা হয়নি। ফোনের Settings → Apps → Notifications থেকে চালু করুন।'
+        : 'Notification permission was not granted. Enable it from device Settings → Apps → Notifications.',
+    });
+  };
+
+  const handleSendTestNotification = async () => {
+    setTestingNotif(true);
+    try {
+      if (getNotificationPermissionState() !== 'granted') {
+        const granted = await requestAppNotificationPermission();
+        setNotifPerm(granted ? 'granted' : getNotificationPermissionState());
+        if (!granted) {
+          setFeedback({
+            ok: false,
+            text:
+              lang === 'bn'
+                ? 'টেস্ট নোটিফিকেশন পাঠাতে আগে নোটিফিকেশন পারমিশন চালু করুন।'
+                : 'Enable notification permission first to send a test notification.',
+          });
+          return;
+        }
+      }
+      const sent = await sendUpdateDeviceNotification({
+        title:
+          lang === 'bn'
+            ? `টেস্ট আপডেট নোটিফিকেশন (v${installed.versionName})`
+            : `Test Update Notification (v${installed.versionName})`,
+        body:
+          lang === 'bn'
+            ? 'নোটিফিকেশন সিস্টেম সঠিকভাবে কাজ করছে ✓ নতুন আপডেট এলে এভাবেই মেসেজ আসবে।'
+            : 'Update notifications are working ✓ New updates will notify you just like this.',
+        versionCode: 0,
+        force: true,
+      });
+      setFeedback({
+        ok: sent,
+        text: sent
+          ? lang === 'bn'
+            ? 'টেস্ট নোটিফিকেশন পাঠানো হয়েছে ✓ ফোনের নোটিফিকেশন বার দেখুন।'
+            : 'Test notification sent ✓ Check your device notification bar.'
+          : lang === 'bn'
+          ? 'এই ব্রাউজারে ডিভাইস নোটিফিকেশন পাঠানো যায়নি — ইন-অ্যাপ বেল ও ব্যানার চালু আছে।'
+          : 'Device notification is unavailable here — in-app bell and banner alerts are active.',
+      });
+    } finally {
+      setTestingNotif(false);
+    }
+  };
 
   const readCurrentManifestInput = (): string => {
     return (manifestInputRef.current?.value ?? manifestUrl).trim();
@@ -337,6 +416,37 @@ export const AppUpdateSettingsCard: React.FC<AppUpdateSettingsCardProps> = ({
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
             <span>
               {lang === 'bn' ? 'ইনস্টল পারমিশন' : 'Install Permission'}
+            </span>
+          </button>
+        )}
+
+        {notifPerm !== 'granted' && notifPerm !== 'unsupported' ? (
+          <button
+            type="button"
+            onClick={() => void handleEnableNotifications()}
+            className="min-h-[40px] px-3.5 rounded-xl border border-orange-300 dark:border-orange-800 bg-orange-50 dark:bg-orange-950/40 text-xs font-semibold text-orange-800 dark:text-orange-200 hover:bg-orange-100 dark:hover:bg-orange-950/60 inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Bell className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>
+              {lang === 'bn' ? 'আপডেট নোটিফিকেশন চালু করুন' : 'Enable Update Notifications'}
+            </span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => void handleSendTestNotification()}
+            disabled={testingNotif}
+            className="min-h-[40px] px-3.5 rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/40 text-xs font-semibold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 disabled:opacity-60 inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <BellRing className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>
+              {testingNotif
+                ? lang === 'bn'
+                  ? 'পাঠানো হচ্ছে...'
+                  : 'Sending...'
+                : lang === 'bn'
+                ? 'টেস্ট নোটিফিকেশন পাঠান'
+                : 'Send Test Notification'}
             </span>
           </button>
         )}

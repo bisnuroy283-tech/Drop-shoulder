@@ -118,6 +118,7 @@ export interface ReceiptWorkItem {
 
 export interface AppNotificationItem {
   id: string;
+  kind?: 'payment' | 'update';
   title: string;
   body: string;
   workerKey: string;
@@ -128,6 +129,8 @@ export interface AppNotificationItem {
   paymentDate: string;
   method: PaymentMethod;
   smsText: string;
+  updateVersionCode?: number;
+  updateVersionName?: string;
   createdAtMs: number;
   read: boolean;
 }

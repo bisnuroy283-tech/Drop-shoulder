@@ -174,6 +174,7 @@ jobs:
 
           perms = [
               '<uses-permission android:name="android.permission.INTERNET" />',
+              '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />',
               '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />',
               '<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />',
               '<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />',
@@ -219,6 +220,9 @@ jobs:
 
           import android.Manifest;
           import android.app.DownloadManager;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.PendingIntent;
           import android.content.ContentResolver;
           import android.content.ContentValues;
           import android.content.Intent;
@@ -239,6 +243,7 @@ jobs:
           import android.widget.Toast;
 
           import androidx.core.app.ActivityCompat;
+          import androidx.core.app.NotificationCompat;
           import androidx.core.content.ContextCompat;
           import androidx.core.content.FileProvider;
 
@@ -263,21 +268,128 @@ jobs:
 
           public class MainActivity extends BridgeActivity {
               private static final int REQ_STORAGE_PERMISSION = 1001;
+              private static final int REQ_NOTIFICATION_PERMISSION = 1002;
               private static final String SUBFOLDER_NAME = "BrickKilnLedger";
+              private static final String UPDATE_CHANNEL_ID = "app_updates_channel";
+              private static final String EXTRA_OPEN_UPDATE = "open_update_modal";
               private static final long MAX_APK_BYTES = 250L * 1024L * 1024L;
               private final AtomicBoolean apkDownloadRunning = new AtomicBoolean(false);
               private boolean fileBridgeAttached = false;
+              private boolean pendingOpenUpdateModal = false;
 
               @Override
               protected void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
+                  ensureUpdateNotificationChannel();
+                  captureUpdateIntent(getIntent());
                   attachFileBridgeIfReady();
+              }
+
+              @Override
+              protected void onNewIntent(Intent intent) {
+                  super.onNewIntent(intent);
+                  setIntent(intent);
+                  captureUpdateIntent(intent);
+                  flushPendingUpdateModalEvent();
               }
 
               @Override
               public void onStart() {
                   super.onStart();
                   attachFileBridgeIfReady();
+                  flushPendingUpdateModalEvent();
+              }
+
+              private void ensureUpdateNotificationChannel() {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+                      if (nm == null) return;
+                      NotificationChannel channel = new NotificationChannel(
+                              UPDATE_CHANNEL_ID,
+                              "App Updates",
+                              NotificationManager.IMPORTANCE_HIGH
+                      );
+                      channel.setDescription("Notifications when a new app update is available.");
+                      channel.enableVibration(true);
+                      nm.createNotificationChannel(channel);
+                  }
+              }
+
+              private void captureUpdateIntent(Intent intent) {
+                  if (intent != null && intent.getBooleanExtra(EXTRA_OPEN_UPDATE, false)) {
+                      pendingOpenUpdateModal = true;
+                      intent.removeExtra(EXTRA_OPEN_UPDATE);
+                  }
+              }
+
+              private void flushPendingUpdateModalEvent() {
+                  if (!pendingOpenUpdateModal) return;
+                  if (getBridge() == null || getBridge().getWebView() == null) return;
+                  pendingOpenUpdateModal = false;
+                  WebView webView = getBridge().getWebView();
+                  webView.postDelayed(() ->
+                          webView.evaluateJavascript(
+                                  "window.dispatchEvent(new CustomEvent('android-open-update-modal'));",
+                                  null
+                          ),
+                          500
+                  );
+              }
+
+              private boolean checkNotifPermissionInternal() {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                      if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                              != PackageManager.PERMISSION_GRANTED) {
+                          return false;
+                      }
+                  }
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                      NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+                      return nm != null && nm.areNotificationsEnabled();
+                  }
+                  return true;
+              }
+
+              private boolean postUpdateNotificationInternal(String title, String body, int versionCode) {
+                  try {
+                      if (!checkNotifPermissionInternal()) {
+                          return false;
+                      }
+                      ensureUpdateNotificationChannel();
+                      NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+                      if (nm == null) return false;
+
+                      Intent tapIntent = new Intent(this, MainActivity.class);
+                      tapIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                      tapIntent.putExtra(EXTRA_OPEN_UPDATE, true);
+                      int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                          piFlags |= PendingIntent.FLAG_IMMUTABLE;
+                      }
+                      int notifId = versionCode > 0 ? (20000 + (versionCode % 10000)) : 20001;
+                      PendingIntent pendingIntent = PendingIntent.getActivity(this, notifId, tapIntent, piFlags);
+
+                      String safeTitle = (title == null || title.trim().isEmpty())
+                              ? "নতুন আপডেট পাওয়া গেছে!"
+                              : title.trim();
+                      String safeBody = (body == null || body.trim().isEmpty())
+                              ? "নতুন ভার্সন ডাউনলোড ও ইনস্টল করতে ট্যাপ করুন।"
+                              : body.trim();
+
+                      NotificationCompat.Builder builder = new NotificationCompat.Builder(this, UPDATE_CHANNEL_ID)
+                              .setSmallIcon(getApplicationInfo().icon)
+                              .setContentTitle(safeTitle)
+                              .setContentText(safeBody)
+                              .setStyle(new NotificationCompat.BigTextStyle().bigText(safeBody))
+                              .setPriority(NotificationCompat.PRIORITY_HIGH)
+                              .setAutoCancel(true)
+                              .setContentIntent(pendingIntent);
+
+                      nm.notify(notifId, builder.build());
+                      return true;
+                  } catch (Exception e) {
+                      return false;
+                  }
               }
 
               private void attachFileBridgeIfReady() {
@@ -543,6 +655,40 @@ jobs:
                       } catch (Exception e) {
                           return false;
                       }
+                  }
+
+                  @JavascriptInterface
+                  public boolean hasNotificationPermission() {
+                      return activity.checkNotifPermissionInternal();
+                  }
+
+                  @JavascriptInterface
+                  public void requestNotificationPermission() {
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                          if (ContextCompat.checkSelfPermission(activity, Manifest.permission.POST_NOTIFICATIONS)
+                                  != PackageManager.PERMISSION_GRANTED) {
+                              activity.runOnUiThread(() -> ActivityCompat.requestPermissions(
+                                      activity,
+                                      new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                                      REQ_NOTIFICATION_PERMISSION
+                              ));
+                              return;
+                          }
+                      }
+                      if (!activity.checkNotifPermissionInternal() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                          try {
+                              Intent intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                              intent.putExtra(Settings.EXTRA_APP_PACKAGE, activity.getPackageName());
+                              intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                              activity.runOnUiThread(() -> activity.startActivity(intent));
+                          } catch (Exception ignored) {
+                          }
+                      }
+                  }
+
+                  @JavascriptInterface
+                  public boolean showUpdateNotification(String title, String body, int versionCode) {
+                      return activity.postUpdateNotificationInternal(title, body, versionCode);
                   }
 
                   private boolean isValidHttpsSyntax(String rawUrl) {

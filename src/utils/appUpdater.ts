@@ -3,6 +3,7 @@ export const CURRENT_APP_VERSION_NAME = '1.0.0';
 
 const UPDATE_CONFIG_KEY = 'brick_kiln_app_update_config_v1';
 const DISMISSED_VERSION_KEY = 'brick_kiln_app_update_dismissed_v1';
+const NOTIFIED_VERSION_KEY = 'brick_kiln_app_update_notified_v1';
 
 export interface InstalledAppVersion {
   versionCode: number;
@@ -58,6 +59,9 @@ interface AndroidUpdaterBridge {
   canInstallPackages?: () => boolean;
   openInstallPermissionSettings?: () => boolean;
   downloadAndInstallApk?: (urlStr: string, fileName: string) => string;
+  hasNotificationPermission?: () => boolean;
+  requestNotificationPermission?: () => void;
+  showUpdateNotification?: (title: string, body: string, versionCode: number) => boolean;
 }
 
 interface UpdaterWindow {
@@ -297,6 +301,149 @@ export function setDismissedVersionCode(versionCode: number): void {
   } catch {
     // Ignore
   }
+}
+
+export function getLastNotifiedVersionCode(): number {
+  if (typeof window === 'undefined') return 0;
+  try {
+    const raw = window.localStorage.getItem(NOTIFIED_VERSION_KEY);
+    const num = Number(raw);
+    return Number.isFinite(num) && num > 0 ? Math.floor(num) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function setLastNotifiedVersionCode(versionCode: number): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (versionCode > 0) {
+      window.localStorage.setItem(NOTIFIED_VERSION_KEY, String(Math.floor(versionCode)));
+    } else {
+      window.localStorage.removeItem(NOTIFIED_VERSION_KEY);
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+export function getNotificationPermissionState():
+  | 'granted'
+  | 'denied'
+  | 'default'
+  | 'unsupported' {
+  const w = getUpdaterWindow();
+  if (typeof w?.AndroidFileBridge?.hasNotificationPermission === 'function') {
+    try {
+      return w.AndroidFileBridge.hasNotificationPermission() ? 'granted' : 'default';
+    } catch {
+      return 'default';
+    }
+  }
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return 'unsupported';
+  }
+  return Notification.permission;
+}
+
+export async function requestAppNotificationPermission(): Promise<boolean> {
+  const w = getUpdaterWindow();
+  if (typeof w?.AndroidFileBridge?.requestNotificationPermission === 'function') {
+    try {
+      const already =
+        typeof w.AndroidFileBridge.hasNotificationPermission === 'function'
+          ? Boolean(w.AndroidFileBridge.hasNotificationPermission())
+          : false;
+      if (already) return true;
+      w.AndroidFileBridge.requestNotificationPermission();
+      // Give Android dialog time if needed; UI also refreshes on focus/visibility
+      await new Promise((resolve) => window.setTimeout(resolve, 400));
+      return typeof w.AndroidFileBridge.hasNotificationPermission === 'function'
+        ? Boolean(w.AndroidFileBridge.hasNotificationPermission())
+        : true;
+    } catch {
+      return false;
+    }
+  }
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return false;
+  }
+  if (Notification.permission === 'granted') return true;
+  if (Notification.permission === 'denied') return false;
+  try {
+    const res = await Notification.requestPermission();
+    return res === 'granted';
+  } catch {
+    return false;
+  }
+}
+
+export async function sendUpdateDeviceNotification(params: {
+  title: string;
+  body: string;
+  versionCode: number;
+  force?: boolean;
+  onOpenUpdate?: () => void;
+}): Promise<boolean> {
+  const { title, body, versionCode, force = false, onOpenUpdate } = params;
+  if (!force && versionCode > 0 && getLastNotifiedVersionCode() >= versionCode) {
+    return false;
+  }
+
+  let sent = false;
+  const w = getUpdaterWindow();
+
+  // 1) Native Android APK status-bar notification (high importance + tap opens update modal)
+  if (typeof w?.AndroidFileBridge?.showUpdateNotification === 'function') {
+    try {
+      sent = Boolean(w.AndroidFileBridge.showUpdateNotification(title, body, versionCode));
+    } catch {
+      sent = false;
+    }
+  }
+
+  // 2) Web / PWA notification fallback
+  if (!sent && typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+    try {
+      if ('serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        if (reg) {
+          await reg.showNotification(title, {
+            body,
+            icon: '/pwa-192x192.png',
+            badge: '/pwa-192x192.png',
+            tag: `app-update-${versionCode || 'test'}`,
+            renotify: force,
+          } as NotificationOptions);
+          sent = true;
+        }
+      }
+      if (!sent) {
+        const notif = new Notification(title, {
+          body,
+          icon: '/pwa-192x192.png',
+          tag: `app-update-${versionCode || 'test'}`,
+        });
+        notif.onclick = () => {
+          try {
+            window.focus();
+          } catch {
+            // Ignore
+          }
+          onOpenUpdate?.();
+          notif.close();
+        };
+        sent = true;
+      }
+    } catch {
+      sent = false;
+    }
+  }
+
+  if (sent && !force && versionCode > 0) {
+    setLastNotifiedVersionCode(versionCode);
+  }
+  return sent;
 }
 
 function appendCacheBuster(urlStr: string): string {
