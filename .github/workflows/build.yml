@@ -8,13 +8,13 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: "App versionName (e.g. 1.0.1)"
+        description: "App versionName (e.g. 1.0.2)"
         required: false
-        default: "1.0.0"
+        default: "1.0.1"
       version_code:
-        description: "App versionCode (integer, e.g. 2)"
+        description: "App versionCode (integer, e.g. 3)"
         required: false
-        default: "1"
+        default: "2"
 
 env:
   ANDROID_HOME: /usr/local/lib/android/sdk
@@ -145,18 +145,18 @@ jobs:
 
       - name: Configure Android Permissions, Version & Native Updater Bridge
         env:
-          APP_VERSION_NAME: ${{ github.event.inputs.version_name || '1.0.0' }}
-          APP_VERSION_CODE: ${{ github.event.inputs.version_code || '1' }}
+          APP_VERSION_NAME: ${{ github.event.inputs.version_name || '1.0.1' }}
+          APP_VERSION_CODE: ${{ github.event.inputs.version_code || '2' }}
         run: |
           python3 - <<'PY'
           import os, re
 
-          version_name = os.environ.get("APP_VERSION_NAME", "1.0.0").strip() or "1.0.0"
-          raw_code = os.environ.get("APP_VERSION_CODE", "1").strip()
+          version_name = os.environ.get("APP_VERSION_NAME", "1.0.1").strip() or "1.0.1"
+          raw_code = os.environ.get("APP_VERSION_CODE", "2").strip()
           try:
               version_code = max(1, int(raw_code))
           except ValueError:
-              version_code = 1
+              version_code = 2
 
           gradle_path = "android/app/build.gradle"
           if os.path.exists(gradle_path):
@@ -167,6 +167,7 @@ jobs:
               gradle = re.sub(r'versionName\s+"[^"]*"', f'versionName "{safe_vname}"', gradle, count=1)
               with open(gradle_path, "w", encoding="utf-8") as f:
                   f.write(gradle)
+              print(f"Patched build.gradle -> versionName={safe_vname}, versionCode={version_code}")
 
           manifest_path = "android/app/src/main/AndroidManifest.xml"
           with open(manifest_path, "r", encoding="utf-8") as f:
@@ -228,6 +229,8 @@ jobs:
           import android.content.Intent;
           import android.content.pm.PackageInfo;
           import android.content.pm.PackageManager;
+          import android.graphics.Bitmap;
+          import android.graphics.BitmapFactory;
           import android.media.MediaScannerConnection;
           import android.net.Uri;
           import android.os.Build;
@@ -276,6 +279,7 @@ jobs:
               private final AtomicBoolean apkDownloadRunning = new AtomicBoolean(false);
               private boolean fileBridgeAttached = false;
               private boolean pendingOpenUpdateModal = false;
+              private boolean autoRequestedNotifPerm = false;
 
               @Override
               protected void onCreate(Bundle savedInstanceState) {
@@ -283,6 +287,7 @@ jobs:
                   ensureUpdateNotificationChannel();
                   captureUpdateIntent(getIntent());
                   attachFileBridgeIfReady();
+                  requestNotifPermissionOnceIfNeeded();
               }
 
               @Override
@@ -300,6 +305,21 @@ jobs:
                   flushPendingUpdateModalEvent();
               }
 
+              private void requestNotifPermissionOnceIfNeeded() {
+                  if (autoRequestedNotifPerm) return;
+                  autoRequestedNotifPerm = true;
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                      if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                              != PackageManager.PERMISSION_GRANTED) {
+                          ActivityCompat.requestPermissions(
+                                  this,
+                                  new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                                  REQ_NOTIFICATION_PERMISSION
+                          );
+                      }
+                  }
+              }
+
               private void ensureUpdateNotificationChannel() {
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                       NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
@@ -311,6 +331,8 @@ jobs:
                       );
                       channel.setDescription("Notifications when a new app update is available.");
                       channel.enableVibration(true);
+                      channel.enableLights(true);
+                      channel.setShowBadge(true);
                       nm.createNotificationChannel(channel);
                   }
               }
@@ -332,7 +354,7 @@ jobs:
                                   "window.dispatchEvent(new CustomEvent('android-open-update-modal'));",
                                   null
                           ),
-                          500
+                          900
                   );
               }
 
@@ -376,14 +398,27 @@ jobs:
                               ? "নতুন ভার্সন ডাউনলোড ও ইনস্টল করতে ট্যাপ করুন।"
                               : body.trim();
 
+                      Bitmap largeIcon = null;
+                      try {
+                          largeIcon = BitmapFactory.decodeResource(getResources(), getApplicationInfo().icon);
+                      } catch (Exception ignored) {
+                      }
+
                       NotificationCompat.Builder builder = new NotificationCompat.Builder(this, UPDATE_CHANNEL_ID)
-                              .setSmallIcon(getApplicationInfo().icon)
+                              .setSmallIcon(android.R.drawable.stat_sys_download_done)
                               .setContentTitle(safeTitle)
                               .setContentText(safeBody)
                               .setStyle(new NotificationCompat.BigTextStyle().bigText(safeBody))
                               .setPriority(NotificationCompat.PRIORITY_HIGH)
+                              .setDefaults(NotificationCompat.DEFAULT_ALL)
+                              .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                              .setCategory(NotificationCompat.CATEGORY_STATUS)
                               .setAutoCancel(true)
                               .setContentIntent(pendingIntent);
+
+                      if (largeIcon != null) {
+                          builder.setLargeIcon(largeIcon);
+                      }
 
                       nm.notify(notifId, builder.build());
                       return true;
@@ -618,12 +653,12 @@ jobs:
                                   ? pInfo.getLongVersionCode()
                                   : pInfo.versionCode;
                           out.put("versionCode", code);
-                          out.put("versionName", pInfo.versionName != null ? pInfo.versionName : "1.0.0");
+                          out.put("versionName", pInfo.versionName != null ? pInfo.versionName : "1.0.1");
                           out.put("packageName", activity.getPackageName());
                       } catch (Exception e) {
                           try {
-                              out.put("versionCode", 1);
-                              out.put("versionName", "1.0.0");
+                              out.put("versionCode", 2);
+                              out.put("versionName", "1.0.1");
                               out.put("packageName", activity.getPackageName());
                           } catch (Exception ignored) {
                           }
@@ -988,10 +1023,40 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
+      - name: Generate update.json Manifest
+        env:
+          APP_VERSION_NAME: ${{ github.event.inputs.version_name || '1.0.1' }}
+          APP_VERSION_CODE: ${{ github.event.inputs.version_code || '2' }}
+        run: |
+          python3 - <<'PY'
+          import json, os, datetime
+
+          vname = os.environ.get("APP_VERSION_NAME", "1.0.1").strip() or "1.0.1"
+          try:
+              vcode = max(1, int(os.environ.get("APP_VERSION_CODE", "2").strip()))
+          except ValueError:
+              vcode = 2
+          repo = os.environ.get("GITHUB_REPOSITORY", "USER/REPO").strip() or "USER/REPO"
+
+          manifest = {
+              "versionCode": vcode,
+              "versionName": vname,
+              "downloadUrl": f"https://github.com/{repo}/releases/download/v{vname}/app-debug.apk",
+              "releaseNotes": f"• নতুন ভার্সন v{vname} (Build {vcode})\n• আপডেট নোটিফিকেশন ও মোবাইল ভিউ আরও উন্নত করা হয়েছে",
+              "forceUpdate": False,
+              "updatedAt": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+          }
+          with open("update.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, ensure_ascii=False, indent=2)
+          print("Generated update.json:", json.dumps(manifest, ensure_ascii=False))
+          PY
+
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: brick-kiln-ledger-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: |
+            android/app/build/outputs/apk/debug/app-debug.apk
+            update.json
           if-no-files-found: error
           retention-days: 30

@@ -1,5 +1,5 @@
-export const CURRENT_APP_VERSION_CODE = 1;
-export const CURRENT_APP_VERSION_NAME = '1.0.0';
+export const CURRENT_APP_VERSION_CODE = 2;
+export const CURRENT_APP_VERSION_NAME = '1.0.1';
 
 const UPDATE_CONFIG_KEY = 'brick_kiln_app_update_config_v1';
 const DISMISSED_VERSION_KEY = 'brick_kiln_app_update_dismissed_v1';

@@ -188,6 +188,11 @@ export default function App() {
     getInstalledAppVersion()
   );
   const lastUpdateCheckMsRef = useRef<number>(0);
+  const updateManifestRef = useRef<AppUpdateManifest | null>(null);
+
+  useEffect(() => {
+    updateManifestRef.current = updateManifest;
+  }, [updateManifest]);
 
   const notifyAndRecordUpdate = useCallback(
     (
@@ -449,7 +454,7 @@ export default function App() {
     };
   }, [lang]);
 
-  // Silent auto-check for self-hosted APK updates on open, resume, online, and every 30 min
+  // Silent auto-check for self-hosted APK updates on open, resume, focus, online, and every 30 min
   useEffect(() => {
     let cancelled = false;
 
@@ -458,7 +463,7 @@ export default function App() {
       if (!cfg.autoCheckOnOpen || !cfg.manifestUrl) return;
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
       const now = Date.now();
-      if (!force && now - lastUpdateCheckMsRef.current < 10 * 60 * 1000) return;
+      if (!force && now - lastUpdateCheckMsRef.current < 2 * 60 * 1000) return;
       lastUpdateCheckMsRef.current = now;
 
       void checkForAppUpdate(cfg.manifestUrl).then((res) => {
@@ -472,16 +477,17 @@ export default function App() {
       });
     };
 
-    const timer = window.setTimeout(() => runUpdateCheck(true), 1800);
+    const timer = window.setTimeout(() => runUpdateCheck(true), 600);
     const intervalId = window.setInterval(() => runUpdateCheck(false), 30 * 60 * 1000);
     const handleOnline = () => runUpdateCheck(false);
+    const handleFocus = () => runUpdateCheck(false);
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
         runUpdateCheck(false);
       }
     };
     const handleOpenFromNativeNotif = () => {
-      if (updateManifest) {
+      if (updateManifestRef.current) {
         setUpdateModalOpen(true);
         return;
       }
@@ -497,6 +503,7 @@ export default function App() {
     };
 
     window.addEventListener('online', handleOnline);
+    window.addEventListener('focus', handleFocus);
     document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('android-open-update-modal', handleOpenFromNativeNotif);
 
@@ -505,10 +512,11 @@ export default function App() {
       window.clearTimeout(timer);
       window.clearInterval(intervalId);
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener('focus', handleFocus);
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('android-open-update-modal', handleOpenFromNativeNotif);
     };
-  }, [notifyAndRecordUpdate, updateManifest]);
+  }, [notifyAndRecordUpdate]);
 
   const sheets = isUsingOffline ? offlineData.sheets : cloudSheets;
   const workers = isUsingOffline ? offlineData.workers : cloudWorkers;
